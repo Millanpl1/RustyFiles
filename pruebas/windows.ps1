@@ -188,7 +188,7 @@ function Foto([int]$x, [int]$y, [int]$w, [int]$h) { $p = Punto $x $y; $b = New-O
 function Cambia($a, $b) { $n = 0; $t = 0; for ($y = 0; $y -lt $a.Height; $y += 3) { for ($x = 0; $x -lt $a.Width; $x += 3) { $t++; if ($a.GetPixel($x, $y) -ne $b.GetPixel($x, $y)) { $n++ } } }; 100 * $n / $t }
 Intenta 'arrastrar' {
   $d = Join-Path $t 'Arrastre'; New-Item -ItemType Directory -Force "$d\A", "$d\B\Dentro" | Out-Null; 'dos', 'uno' | ForEach-Object { Set-Content "$d\A\$_.txt" $_ }
-  $w = Join-Path $t 'suelta.html'; Set-Content $w '<title>nada</title><body style="height:90vh" ondragover="event.preventDefault(); document.title = 'encima'" ondrop="event.preventDefault(); event.dataTransfer.files[0].text().then(t => document.title = `cae ${t.trim()}`)">'
+  $w = Join-Path $t 'suelta.html'; Set-Content $w '<title>nada</title><body style="height:90vh" ondragover="event.preventDefault(); document.title = `encima`" ondrop="event.preventDefault(); event.dataTransfer.files[0].text().then(t => document.title = `cae ${t.trim()}`)">'
   Start-Process "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe" "--no-first-run --no-default-browser-check --user-data-dir=`"$t\edge2`" --new-window `"file:///$($w -replace '\\', '/')`""
   $e = { Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1 }
   [void](Espera { (& $e).MainWindowTitle -like 'nada*' } 30); Start-Sleep 2; $h = (& $e).MainWindowHandle; [void][U]::MoveWindow($h, 0, 0, 1000, 600, $true)
