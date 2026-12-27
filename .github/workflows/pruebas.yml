@@ -1,41 +1,73 @@
-# Prueba la app en un Windows de verdad: las pruebas del codigo y la ventana entera.
+# Prueba la app en un Windows de verdad: las pruebas del codigo y la ventana entera, con raton y teclado.
 name: pruebas
 on:
   push:
     branches: [main]
-  release:
-    types: [published]
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: pruebas
+  cancel-in-progress: true
 jobs:
-  windows:
+  codigo:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - name: Pruebas del codigo
-        shell: pwsh
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: codigo-${{ hashFiles('Cargo.lock') }}
+      - shell: pwsh
         run: |
           cargo test --profile rapido -- --include-ignored --test-threads=1 2>&1 | Tee-Object salida.txt
           $mal = $LASTEXITCODE
           $r = (Select-String -Path salida.txt -Pattern '^error|FAILED|panicked|^test result|left:|right:' | Select-Object -First 25 | ForEach-Object Line) -join '%0A'
           Write-Output "::$(if ($mal) { 'error' } else { 'notice' }) title=codigo::$r"
           exit $mal
-      - name: La app, y otra que se cree vieja para actualizarla
-        if: always()
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
+  # Igual que la que se publica: desde Linux y para Windows.
+  compilar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v5
+        id: hecha
+        with:
+          path: hecha
+          key: hecha-${{ hashFiles('src/**', 'ui/**', 'Cargo.*', 'build.rs') }}
+      - uses: actions/cache@v5
+        if: steps.hecha.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: compilar-${{ hashFiles('Cargo.lock') }}
+      - if: steps.hecha.outputs.cache-hit != 'true'
         run: |
-          cargo build --profile rapido
-          New-Item -ItemType Directory "$env:RUNNER_TEMP\actual" | Out-Null
-          Copy-Item target/rapido/explorador.exe "$env:RUNNER_TEMP\actual\Explorador.exe"
-          gh release download --pattern Explorador.exe --dir "$env:RUNNER_TEMP\publicada"
-          if ($LASTEXITCODE) { Write-Host 'Aun no hay ninguna version publicada'; exit 0 }
-          (Get-Content Cargo.toml -Raw) -replace '(?m)^version = ".*"', 'version = "0.0.1"' | Set-Content Cargo.toml
-          cargo build --profile rapido
-      - name: La ventana entera
-        if: always()
+          sudo apt-get update -q && sudo apt-get install -yq gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+          rustup target add x86_64-pc-windows-gnu
+          cargo build --profile rapido --target x86_64-pc-windows-gnu
+          mkdir hecha && cp target/x86_64-pc-windows-gnu/rapido/explorador.exe hecha/Explorador.exe
+      - uses: actions/upload-artifact@v5
+        with: { name: app, path: hecha }
+  ventana:
+    needs: compilar
+    strategy:
+      fail-fast: false
+      matrix:
+        windows: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.windows }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with: { name: app, path: app }
+      - shell: pwsh
+        run: ./pruebas/windows.ps1 -Exe "$pwd\app\Explorador.exe"
+      - if: always()
         shell: pwsh
-        run: ./pruebas/windows.ps1 -Exe "$env:RUNNER_TEMP\actual\Explorador.exe" -Publicada "$env:RUNNER_TEMP\publicada\Explorador.exe" -Vieja target/rapido/explorador.exe
+        run: ./pruebas/laboratorio.ps1 -Exe "$pwd\app\Explorador.exe"

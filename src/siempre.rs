@@ -578,7 +578,8 @@ mod pruebas {
     fn temporal(n: &str) -> PathBuf {
         let r = std::env::temp_dir().join(format!("explorador-siempre-{n}-{}", std::process::id()));
         std::fs::create_dir_all(&r).unwrap();
-        r
+        // Sin nombres cortos («RUNNER~1»): Windows contesta con los largos.
+        crate::limpia(&r.canonicalize().unwrap())
     }
 
     #[test]

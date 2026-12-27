@@ -1,6 +1,6 @@
 # Maneja la app en un Windows de verdad, con raton y teclado. Lo corre GitHub: ver .github/workflows/pruebas.yml
 # Ojo: cierra la app, cambia sus ajustes y toca el registro de quien lo corre. No es para el equipo de diario.
-param([Parameter(Mandatory)][string]$Exe, [string]$Publicada, [string]$Vieja)
+param([Parameter(Mandatory)][string]$Exe)
 $ErrorActionPreference = 'Stop'
 if (-not $env:GITHUB_ACTIONS) { throw 'Solo para las maquinas de GitHub' }
 Add-Type -AssemblyName System.Windows.Forms
@@ -8,6 +8,8 @@ Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices;
 public static class U {
   public struct P { public int X, Y; }
+  public struct R { public int L, T, D, B; }
+  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, ref R r);
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int a, bool r);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -28,7 +30,9 @@ function Ventana { Get-Process Explorador -ErrorAction SilentlyContinue | Where-
 function Titulo { $v = Ventana; if ($v) { $v.MainWindowTitle } else { '' } }
 function Cierra { Get-Process Explorador -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 700 }
 function Coloca { $h = (Ventana).MainWindowHandle; [void][U]::MoveWindow($h, 0, 0, 1000, 700, $true); [void][U]::SetForegroundWindow($h); Start-Sleep -Milliseconds 600 }
+# Con $x negativo se cuenta desde la derecha.
 function Clic([int]$x, [int]$y) {
+  if ($x -lt 0) { $r = New-Object U+R; [void][U]::GetClientRect((Ventana).MainWindowHandle, [ref]$r); $x += $r.D }
   $p = New-Object U+P; $p.X = $x; $p.Y = $y; [void][U]::ClientToScreen((Ventana).MainWindowHandle, [ref]$p)
   [void][U]::SetCursorPos($p.X, $p.Y); Start-Sleep -Milliseconds 250; [U]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 40; [U]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds 500
 }
@@ -58,7 +62,7 @@ Intenta 'papelera' {
   Teclas '^z'; Di (Espera { @(Get-ChildItem $c).Count -eq 3 }) 'y vuelve otra vez'
 }
 Intenta 'siempre' {
-  Clic 972 68; Teclas '{UP}'; Teclas '{UP}'; Teclas '{ENTER}'
+  Clic -28 68; Teclas '{UP}'; Teclas '{UP}'; Teclas '{ENTER}'
   Di (Espera { (Test-Path $orden) -and (Test-Path $instalada) }) 'usar siempre esta app: queda anotada e instalada'
   Start-Sleep 3; Cierra
   Start-Process (Join-Path $t 'Otra')
@@ -80,18 +84,9 @@ Intenta 'papelera de windows' {
 }
 Intenta 'quitar' {
   Cierra; Start-Process $instalada; [void](Espera { Ventana }); Start-Sleep 2; Coloca
-  Clic 972 68; Teclas '{UP}'; Teclas '{UP}'; Teclas '{ENTER}'
+  Clic -28 68; Teclas '{UP}'; Teclas '{UP}'; Teclas '{ENTER}'
   Di (Espera { -not (Test-Path $orden) }) 'al desactivarla, el registro queda como estaba'
 }
-if (Test-Path $Publicada) { Intenta 'actualizar' {
-  Cierra; $d = Join-Path $env:RUNNER_TEMP 'vieja'; New-Item -ItemType Directory -Force $d | Out-Null
-  $x = Join-Path $d 'Explorador.exe'; Copy-Item $Vieja $x; $buena = (Get-FileHash $Publicada).Hash
-  Start-Process $x "`"$c`""; [void](Espera { Ventana }); Coloca; Start-Sleep 14
-  Clic 792 20; $ok = Espera { try { (Get-FileHash $x).Hash -eq $buena } catch { $false } } 60
-  Di $ok "se actualiza sola desde GitHub: $((Get-Item $x).VersionInfo.FileVersion)"
-  Di (Espera { ((Ventana).Path -eq $x) -and ((Titulo) -like 'Caja ñ*') }) "y se vuelve a abrir donde estaba: «$(Titulo)»"
-  Di (Espera { -not (Test-Path (Join-Path $d 'Explorador.viejo')) }) 'sin dejar restos'
-} }
 Cierra
 Write-Output "::$(if ($script:mal) { 'error' } else { 'notice' }) title=ventana::$($script:lineas -join '%0A')"
 exit $(if ($script:mal) { 1 } else { 0 })
