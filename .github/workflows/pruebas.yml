@@ -70,13 +70,16 @@ jobs:
         run: ./pruebas/windows.ps1 -Exe "$pwd\app\Explorador.exe"
   # Para averiguar como se porta Windows por dentro.
   laboratorio:
+    needs: compilar
     strategy:
       fail-fast: false
       matrix:
-        parte: [guardar, carpeta]
+        vez: [1, 2]
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with: { name: app, path: app }
       - shell: pwsh
-        run: ./pruebas/laboratorio.ps1 -Parte ${{ matrix.parte }}
+        run: ./pruebas/laboratorio.ps1 -Exe "$pwd\app\Explorador.exe"

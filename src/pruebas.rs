@@ -1732,6 +1732,12 @@ async fn para_otra(app: &App, t: &Temporal) {
     assert_eq!(app.get_elige_cual(), "2 archivos");
     app.invoke_abrir(fila(app, "a.png") as i32);
     sale("varios", estas(&["a.png", "b.jpg"]));
+    filas().marcar_solo(None);
+    eleccion_cambiada(app);
+    app.invoke_enfocar_lista();
+    teclas(app, &[Key::Control], "a");
+    teclas(app, &[], Key::Return);
+    sale("todos con el teclado", estas(&["a.png", "b.jpg"]));
     // Doble clic: en un archivo lo da, y una imagen no se abre en el visor; en una carpeta entra.
     let i = fila(app, "a.png") as i32;
     app.invoke_pulsar(i, false, false, false);

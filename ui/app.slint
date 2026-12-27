@@ -812,7 +812,9 @@ export component App inherits Window {
             if (e.text == Key.PageDown) { root.mover(root.elegido + root.salto(), e.modifiers.shift, false); return accept; }
             if (e.text == Key.PageUp) { root.mover(root.elegido - root.salto(), e.modifiers.shift, false); return accept; }
             if (e.text == Key.Return) {
-                if (root.elegido >= 0) { root.abrir(root.elegido); }
+                // Con varios elegidos para otra app, van todos.
+                if (root.elige == 1 && root.elige-puede) { root.elige-aceptar(); }
+                else if (root.elegido >= 0) { root.abrir(root.elegido); }
                 else if (caja-filtro.text != "" && root.filas.length > 0) { root.abrir(0); }
                 return accept;
             }
