@@ -441,12 +441,15 @@ async fn clics_rapidos(app: &App, t: &Temporal) {
     // Pestanas: tambien al apretar.
     teclas(app, &[Key::Control], "t");
     quieta(app).await;
+    // El boton de anadir se aparta deslizandose: hasta que para, esta donde ira la pestana.
+    dormir(300).await;
     for i in [0, 1, 0, 1, 0] {
         raton(app, 60.0 + i as f32 * 210.0, 25.0);
         boton(app, 60.0 + i as f32 * 210.0, 25.0, true, PointerEventButton::Left);
         assert_eq!(app.get_pestana(), i);
         boton(app, 60.0 + i as f32 * 210.0, 25.0, false, PointerEventButton::Left);
     }
+    assert_eq!(app.get_pestanas().row_count(), 2);
     // Y se cambian de orden arrastrando.
     quieta(app).await;
     escribir_ruta(app, t.0.join("Beta").to_str().unwrap());
@@ -637,7 +640,7 @@ async fn cambios(app: &App, t: &Temporal) {
     clic(app, 500.0, fila_y(fila(app, "uno - copia (2).txt")), PointerEventButton::Left);
     teclas(app, &[], Key::Delete);
     tranquila(app).await;
-    assert!(!hay("uno - copia (2).txt") && archivos::papelera().join("uno - copia (2).txt").exists());
+    assert!(!hay("uno - copia (2).txt") && papelera::listar(|| true).iter().any(|e| e.corto() == "uno - copia (2).txt"));
     assert_eq!(marcadas(app), ["uno.txt"], "queda en el siguiente");
     teclas(app, &[Key::Shift], Key::Delete);
     assert!(app.get_preguntando() && app.get_pregunta().contains("uno.txt"));
@@ -1536,6 +1539,270 @@ async fn mono(app: &App, raices: &[PathBuf], semilla: u64, veces: usize) {
     quieta(app).await;
 }
 
+/// Recientes, «Este equipo» y la papelera: paginas que no son una carpeta.
+async fn paginas(app: &App, t: &Temporal) {
+    use sistema::Clase;
+    let sitio = |c: Clase| con(|s| s.sitios.iter().position(|l| l.clase == c)).unwrap() as i32;
+    let marca = || app.get_lugar();
+    a(app, &t.0).await;
+
+    // La marca de la izquierda se va a Recientes desde el primer momento, sin pasar por Inicio.
+    app.invoke_ir_lugar(sitio(Clase::Recientes), false);
+    assert_eq!(marca(), sitio(Clase::Recientes), "nada mas pulsar");
+    for _ in 0..40 {
+        dormir(5).await;
+        assert_eq!(marca(), sitio(Clase::Recientes));
+    }
+    hasta("recientes", || !app.get_mirada().is_empty() && !app.get_buscando()).await;
+    assert_eq!(marca(), sitio(Clase::Recientes), "al terminar");
+    app.invoke_cerrar_mirada();
+    assert_eq!(marca(), con(|s| s.sitios.iter().position(|l| l.ruta == sistema::inicio())).unwrap() as i32, "de vuelta en Inicio");
+    a(app, &t.0).await;
+
+    // Este equipo.
+    app.invoke_ir_lugar(sitio(Clase::Equipo), false);
+    quieta(app).await;
+    let hay = app.get_discos().row_count();
+    assert!(app.get_equipo() && hay >= 1 && !app.get_puede_subir() && app.get_aviso().is_empty() && marca() == sitio(Clase::Equipo));
+    assert!(app.get_estado().contains("disco"), "{}", app.get_estado());
+    assert_eq!(app.get_migas().row_count(), 1);
+    // Aqui no se puede crear, pegar, medir ni buscar dentro.
+    teclas(app, &[Key::Control, Key::Shift], "n");
+    teclas(app, &[Key::Control], "v");
+    app.invoke_alternar_pesos();
+    app.invoke_subir();
+    acciones::hacer(app, acciones::RECIENTES, acciones::Sobre::Carpeta);
+    dormir(30).await;
+    assert!(app.get_equipo() && !app.get_pesos() && app.get_mirada().is_empty() && !app.get_renombrando());
+    // Con el teclado: Intro entra en el disco, y Subir desde el disco vuelve.
+    app.invoke_enfocar_lista();
+    teclas(app, &[], Key::Return);
+    quieta(app).await;
+    assert!(!app.get_equipo() && ruta(app) == Path::new("/") && app.get_puede_subir());
+    app.invoke_subir();
+    quieta(app).await;
+    assert!(app.get_equipo());
+    escribir_ruta(app, &t.0.to_string_lossy());
+    quieta(app).await;
+    assert!(!app.get_equipo());
+    escribir_ruta(app, "este equipo");
+    quieta(app).await;
+    assert!(app.get_equipo());
+
+    // La papelera, sin lo que han dejado las pruebas de antes.
+    papelera::vaciar();
+    for (n, b) in [("Tirar/uno.txt", "1"), ("Tirar/foto.png", "22"), ("Tirar/Carpeta/dentro.txt", "333"), ("Tirar/queda.txt", "4")] { t.archivo(n, b); }
+    let d = t.0.join("Tirar");
+    a(app, &d).await;
+    let (uno, foto, carpeta) = (d.join("uno.txt"), d.join("foto.png"), d.join("Carpeta"));
+    acciones::borrar(app, vec![uno.clone(), foto.clone(), carpeta.clone()], false);
+    tranquila(app).await;
+    assert_eq!(nombres(app), ["queda.txt"]);
+    app.invoke_ir_lugar(sitio(Clase::Papelera), false);
+    assert_eq!(marca(), sitio(Clase::Papelera));
+    quieta(app).await;
+    assert!(app.get_papelera() && !app.get_equipo() && marca() == sitio(Clase::Papelera));
+    let ven = || { let mut v = nombres(app); v.sort(); v };
+    for n in ["uno.txt", "foto.png", "Carpeta"] { assert!(ven().contains(&n.to_string()), "{:?}", ven()); }
+    let f = app.get_filas().row_data(fila(app, "uno.txt")).unwrap();
+    assert!(f.carpeta.ends_with("Tirar") && f.tam == "1 B" && !f.fecha.is_empty(), "{f:?}");
+    assert!(app.get_estado().contains("en total"), "{}", app.get_estado());
+    let toca = |n: &str| { let i = fila(app, n); app.invoke_poner_elegido(i as i32); app.invoke_pulsar(i as i32, false, false, false); con(|s| s.ultimo_clic = None); };
+
+    // Se filtra y se ordena por el nombre que tenia.
+    escribe(app, "uno");
+    dormir(80).await;
+    assert!(ven().iter().all(|n| n.contains("uno")) && !ven().is_empty(), "{:?}", ven());
+    teclas(app, &[], Key::Escape);
+    dormir(80).await;
+    app.invoke_enfocar_lista();
+
+    // Usar algo sin restaurarlo no se puede, y lo dice.
+    toca("uno.txt");
+    let habia = ven();
+    for (c, k) in [(vec![Key::Control], SharedString::from("c")), (vec![Key::Control], "x".into()), (vec![], Key::F2.into()), (vec![], Key::Return.into())] {
+        teclas(app, &c, k.clone());
+        assert!(app.get_brindis().contains("papelera") && app.get_brindis_boton() == "Restaurar", "{k:?}: «{}» {:?}", app.get_brindis(), marcadas(app));
+        app.set_brindis("".into());
+    }
+    teclas(app, &[Key::Control], "v");
+    assert!(!app.get_renombrando() && ven() == habia);
+
+    // De vuelta a su sitio; si alli ya hay otro, al lado y sin pisarlo.
+    t.archivo("Tirar/uno.txt", "otro");
+    toca("uno.txt");
+    acciones::hacer(app, 73, acciones::Sobre::Eleccion);
+    tranquila(app).await;
+    assert_eq!((std::fs::read_to_string(&uno).unwrap(), std::fs::read_to_string(d.join("uno (2).txt")).unwrap()), ("otro".into(), "1".into()));
+    assert!(!ven().contains(&"uno.txt".into()), "{:?}", ven());
+    assert_eq!(app.get_brindis(), "Allí ya había uno con ese nombre: queda como «uno (2).txt»");
+    toca("Carpeta");
+    acciones::hacer(app, 73, acciones::Sobre::Eleccion);
+    tranquila(app).await;
+    assert_eq!((app.get_brindis().as_str(), app.get_brindis_boton().as_str()), ("«Carpeta» de vuelta en su sitio", "Deshacer"));
+    assert_eq!(std::fs::read_to_string(carpeta.join("dentro.txt")).unwrap(), "333");
+    // Deshacer lo vuelve a tirar.
+    teclas(app, &[Key::Control], "z");
+    tranquila(app).await;
+    assert!(!carpeta.exists() && ven().contains(&"Carpeta".into()));
+
+    // Eliminar para siempre pregunta, y no se lleva nada mas.
+    toca("foto.png");
+    teclas(app, &[], Key::Delete);
+    assert!(app.get_preguntando() && app.get_pregunta().contains("foto.png"), "{}", app.get_pregunta());
+    teclas(app, &[], Key::Escape);
+    dormir(20).await;
+    assert!(ven().contains(&"foto.png".into()));
+    teclas(app, &[], Key::Delete);
+    teclas(app, &[], Key::Return);
+    tranquila(app).await;
+    assert!(!ven().contains(&"foto.png".into()) && ven().contains(&"Carpeta".into()));
+    assert_eq!(app.get_brindis(), "«foto.png» eliminado para siempre");
+    // Con el menu, y al ir a la carpeta donde estaba.
+    toca("Carpeta");
+    acciones::hacer(app, 5000, acciones::Sobre::Eleccion);
+    clic(app, 500.0, fila_y(fila(app, "Carpeta")) + 46.0, PointerEventButton::Right);
+    let textos: Vec<String> = app.get_opciones().iter().map(|o| o.texto.to_string()).collect();
+    assert!(textos.contains(&"Restaurar".into()) && !textos.iter().any(|t| t == "Copiar" || t == "Renombrar"), "{textos:?}");
+    teclas(app, &[], Key::Escape);
+
+    // Restaurar todo y vaciar.
+    filas().marcar_solo(None);
+    eleccion_cambiada(app);
+    acciones::hacer(app, 74, acciones::Sobre::Eleccion);
+    tranquila(app).await;
+    assert!(carpeta.join("dentro.txt").exists() && ven().is_empty() && app.get_aviso() == "La papelera está vacía", "{:?}", ven());
+    a(app, &d).await;
+    acciones::borrar(app, vec![uno.clone(), carpeta.clone()], false);
+    tranquila(app).await;
+    // Una pestana en la papelera se guarda, y lo que llega mientras se ve aparece solo.
+    escribir_ruta(app, "papelera");
+    quieta(app).await;
+    assert_eq!(ven(), ["Carpeta", "uno.txt"]);
+    dormir(20).await;
+    std::fs::write(d.join("tarde.txt"), "x").unwrap();
+    archivos::hacer(archivos::Que::Borrar, &[(d.join("tarde.txt"), PathBuf::new())]);
+    app.invoke_recargar();
+    quieta(app).await;
+    assert_eq!(ven(), ["Carpeta", "tarde.txt", "uno.txt"]);
+    acciones::hacer(app, 29, acciones::Sobre::Eleccion);
+    assert!(app.get_preguntando() && app.get_pregunta_detalle().contains("3 elementos"), "{}", app.get_pregunta_detalle());
+    teclas(app, &[], Key::Return);
+    tranquila(app).await;
+    assert!(ven().is_empty() && std::fs::read_dir(archivos::papelera()).unwrap().count() == 0);
+    assert!(d.join("queda.txt").exists() && d.join("uno (2).txt").exists());
+    a(app, &t.0).await;
+    assert!(!app.get_papelera());
+}
+
+/// Otra app pide un archivo: abrir uno o varios, guardar y elegir una carpeta.
+async fn para_otra(app: &App, t: &Temporal) {
+    use elegir::{Encargo, Que, Respuesta};
+    let d = t.0.join("Pedido");
+    for n in ["a.png", "b.jpg", "c.txt", "Dentro/d.png", "Textos/e.txt"] { t.archivo(&format!("Pedido/{n}"), n); }
+    let dado = Rc::<RefCell<Vec<Respuesta>>>::default();
+    let pedir = |que, nombre: &str, tipos: &[&str], varios| {
+        let dado = dado.clone();
+        elegir::poner(app, Encargo { que, para: "Brave".into(), nombre: nombre.into(), tipos: tipos.iter().map(|t| t.to_string()).collect(), solo: Cell::new(!tipos.is_empty()), varios: Cell::new(varios),
+            responder: Box::new(move |_, r| dado.borrow_mut().push(r)) });
+    };
+    let pon = |v: &[&str]| {
+        filas().marcar(nombres(app).iter().map(|n| v.contains(&n.as_str())).collect());
+        app.invoke_poner_elegido(fila(app, v[v.len() - 1]) as i32);
+        eleccion_cambiada(app);
+    };
+    let sale = |que: &str, r: Respuesta| assert_eq!(dado.take(), [r], "{que}");
+    let estas = |v: &[&str]| Respuesta::Estas(v.iter().map(|n| d.join(n)).collect());
+
+    // Abrir: solo se ven los tipos que sirven, y se pueden ver todos.
+    pedir(Que::Abrir, "", &["png", "jpg", "gif", "webp"], true);
+    assert_eq!((app.get_elige(), app.get_elige_titulo().as_str(), app.get_elige_tipos().as_str(), app.get_elige_puede()), (1, "Elige archivos para Brave", "Solo png, jpg, gif…", false));
+    a(app, &d).await;
+    assert_eq!(nombres(app), ["Dentro", "Textos", "a.png", "b.jpg"]);
+    app.invoke_elige_filtrar();
+    assert_eq!(nombres(app), ["Dentro", "Textos", "a.png", "b.jpg", "c.txt"]);
+    app.invoke_elige_filtrar();
+    app.invoke_elige_aceptar();
+    assert!(dado.borrow().is_empty());
+    pon(&["b.jpg"]);
+    assert_eq!((app.get_elige_cual().as_str(), app.get_elige_puede()), ("b.jpg", true));
+    app.invoke_elige_aceptar();
+    sale("uno", estas(&["b.jpg"]));
+    pon(&["Dentro", "a.png", "b.jpg"]);
+    assert_eq!(app.get_elige_cual(), "2 archivos");
+    app.invoke_abrir(fila(app, "a.png") as i32);
+    sale("varios", estas(&["a.png", "b.jpg"]));
+    // Doble clic: en un archivo lo da, y una imagen no se abre en el visor; en una carpeta entra.
+    let i = fila(app, "a.png") as i32;
+    app.invoke_pulsar(i, false, false, false);
+    app.invoke_pulsar(i, false, false, false);
+    sale("doble clic", estas(&["a.png"]));
+    assert!(!app.get_visor_abierto());
+    pon(&["Dentro"]);
+    app.invoke_elige_aceptar();
+    quieta(app).await;
+    assert_eq!((nombres(app), dado.borrow().len()), (vec!["d.png".to_owned()], 0));
+    a(app, &d.join("Textos")).await;
+    assert_eq!((nombres(app).len(), app.get_aviso().as_str()), (0, "Aquí no hay nada que sirva"));
+    a(app, &d).await;
+
+    // Si solo cabe uno, vale el ultimo que se toco.
+    pedir(Que::Abrir, "", &[], false);
+    app.invoke_recargar();
+    quieta(app).await;
+    pon(&["a.png", "c.txt"]);
+    assert_eq!(app.get_elige_cual(), "c.txt");
+    app.invoke_elige_aceptar();
+    sale("solo uno", estas(&["c.txt"]));
+
+    // Una carpeta: la elegida, o esta misma.
+    pedir(Que::Carpeta, "", &[], false);
+    app.invoke_recargar();
+    quieta(app).await;
+    assert_eq!(nombres(app), ["Dentro", "Textos"]);
+    pon(&["Textos"]);
+    app.invoke_elige_aceptar();
+    sale("carpeta", estas(&["Textos"]));
+    filas().marcar_solo(None);
+    eleccion_cambiada(app);
+    assert_eq!((app.get_elige_cual().as_str(), app.get_elige_puede()), ("Pedido", true));
+    app.invoke_elige_aceptar();
+    sale("esta", Respuesta::Estas(vec![d.clone()]));
+
+    // Guardar: con el nombre que propone, con otro, con el de uno que ya esta, y nunca con uno imposible.
+    pedir(Que::Guardar, "foto nueva.png", &[], false);
+    app.invoke_recargar();
+    quieta(app).await;
+    assert_eq!(nombres(app).len(), 5);
+    app.invoke_elige_escribir(10);
+    app.invoke_elige_aceptar();
+    sale("propuesto", estas(&["foto nueva.png"]));
+    app.invoke_pulsar(fila(app, "c.txt") as i32, false, false, false);
+    assert_eq!(app.get_elige_nombre(), "c.txt");
+    app.set_elige_nombre("  ñu.txt ".into());
+    app.invoke_elige_aceptar();
+    sale("otro", estas(&["ñu.txt"]));
+    for malo in ["", "  ", "a/b", "..", "x?"] {
+        app.set_elige_nombre(malo.into());
+        app.invoke_elige_aceptar();
+        assert!(dado.borrow().is_empty(), "{malo}");
+    }
+    app.set_elige_nombre("Dentro".into());
+    app.invoke_elige_aceptar();
+    quieta(app).await;
+    assert_eq!((nombres(app), dado.borrow().len()), (vec!["d.png".to_owned()], 0));
+
+    // Esc cancela, y el boton de Windows se lo deja a Windows.
+    app.invoke_enfocar_lista();
+    teclas(app, &[], Key::Escape);
+    sale("Esc", Respuesta::Nada);
+    app.invoke_elige_windows();
+    sale("Windows", Respuesta::EnWindows);
+    con(|s| s.encargo = None);
+    app.set_elige(0);
+    a(app, &t.0.clone()).await;
+}
+
 #[test]
 fn la_ventana_entera() {
     banco::init_integration_test_with_system_time();
@@ -1561,9 +1828,9 @@ fn la_ventana_entera() {
         let partes = std::env::var("EXPLORADOR_PARTES").unwrap_or_default();
         macro_rules! parte { ($($n:ident)*) => { $(if partes.is_empty() || partes.split(',').any(|p| p == stringify!($n)) {
             $n(&app, &t).await;
-            println!("{}: bien", stringify!($n));
+            println!("{}: bien, quedan {} pestañas", stringify!($n), app.get_pestanas().row_count());
         })* } }
-        parte!(paseo clics_rapidos cambios buscar_y_medir extras fotos_en_grande de_fuera medidas novedades);
+        parte!(paseo clics_rapidos cambios buscar_y_medir extras fotos_en_grande de_fuera medidas novedades para_otra paginas);
         let mut raices = vec![t.0.clone(), t.0.join("Taller"), t.0.join("Fotos"), "/usr/share".into(), "/no/existe".into(), "/".into()];
         if let Some(r) = std::env::var_os("EXPLORADOR_RAROS") {
             raices.extend(["imagenes", "textos", "nombres", "enlaces", "profunda"].map(|n| Path::new(&r).join(n)));

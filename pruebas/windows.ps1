@@ -37,8 +37,8 @@ function Clic([int]$x, [int]$y) {
   [void][U]::SetCursorPos($p.X, $p.Y); Start-Sleep -Milliseconds 250; [U]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 40; [U]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds 500
 }
 function Teclas([string]$t) { [System.Windows.Forms.SendKeys]::SendWait($t); Start-Sleep -Milliseconds 350 }
-# «Usar siempre esta app»: la antepenultima del menu «⋯».
-function Siempre { Clic -28 68; 1..3 | ForEach-Object { Teclas '{UP}' }; Teclas '{ENTER}' }
+# «Usar siempre esta app»: la antepenultima del menu «⋯», y una mas arriba si ya lo es.
+function Siempre([int]$sube = 3) { Clic -28 68; 1..$sube | ForEach-Object { Teclas '{UP}' }; Teclas '{ENTER}' }
 function Intenta([string]$que, [scriptblock]$b) { try { & $b } catch { Di $false "${que}: $_" } }
 
 $t = Join-Path $env:RUNNER_TEMP 'banco'; $c = Join-Path $t 'Caja ñ'
@@ -81,12 +81,69 @@ Intenta 'win+e' {
   Di (Espera { Ventana } 12) "Win+E la abre: «$(Titulo)»"
 }
 Intenta 'papelera de windows' {
-  Cierra; Start-Process 'shell:RecycleBinFolder'; Start-Sleep 8
-  Di (@(Get-Process Explorador -ErrorAction SilentlyContinue).Count -eq 0) 'la Papelera se queda en el de Windows, sin dar vueltas'
+  Cierra; Start-Process 'shell:RecycleBinFolder'
+  Di (Espera { (Titulo) -like 'Papelera*' }) "la Papelera de Windows tambien se abre aqui: «$(Titulo)»"
+}
+Intenta 'papelera propia' {
+  Cierra; Start-Process $instalada "`"$c`""; [void](Espera { (Titulo) -like 'Caja ñ*' }); Start-Sleep 1; Coloca
+  $habia = @(Get-ChildItem $c).Count; Teclas '{HOME}'; Teclas '{DEL}'; [void](Espera { @(Get-ChildItem $c).Count -eq $habia - 1 })
+  $falta = 'dos', 'tres', 'uno' | Where-Object { -not (Test-Path (Join-Path $c "$_.txt")) }
+  Cierra; Start-Process $instalada 'Papelera'
+  Di (Espera { (Titulo) -like 'Papelera*' }) "se abre la papelera: «$(Titulo)»"
+  Start-Sleep 1; Coloca; Teclas '{HOME}'; Teclas '^+c'; Start-Sleep 1; $p = "$(Get-Clipboard)"
+  Di ($p -eq (Join-Path $c "$falta.txt")) "arriba esta lo ultimo que se borro: «$p»"
+  Teclas '+{F10}'; Teclas '{DOWN}'; Teclas '{ENTER}'
+  Di (Espera { (Test-Path (Join-Path $c "$falta.txt")) -and (Get-Content (Join-Path $c "$falta.txt")) -eq $falta }) 'Restaurar lo devuelve a su sitio con su contenido'
+  # Otra vez, y ahora se vacia.
+  Remove-Item (Join-Path $c 'sobra.txt') -ErrorAction SilentlyContinue; Set-Content (Join-Path $c 'sobra.txt') 'x'
+  Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile((Join-Path $c 'sobra.txt'), 'OnlyErrorDialogs', 'SendToRecycleBin')
+  $yo = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $cubo = Join-Path (Split-Path $c -Qualifier) "\`$Recycle.Bin\$yo"
+  $hay = { @(Get-ChildItem $cubo -Force -ErrorAction SilentlyContinue | Where-Object Name -like '$R*').Count }
+  $antes = & $hay; Start-Sleep 3; Teclas '{HOME}'; Teclas '{DEL}'; Teclas '{ENTER}'
+  Di (Espera { (& $hay) -eq $antes - 1 }) "Supr en la papelera borra del todo: $antes -> $(& $hay)"
+}
+# Las ventanas de «Abrir» y «Guardar» de otras apps.
+function Portero { @(Get-CimInstance Win32_Process -Filter "Name='Explorador.exe'" | Where-Object { $_.CommandLine -like '*--portero*' }) }
+function Pide([string]$nombre, [string]$crea, [string]$teclas, [string]$titulo, [string]$espera) {
+  $sale = Join-Path $t "$nombre.res"; $guion = Join-Path $t "$nombre.ps1"; Remove-Item $sale -ErrorAction SilentlyContinue
+  Set-Content $guion "Add-Type -AssemblyName System.Windows.Forms; `$d = $crea; `$r = `$d.ShowDialog(); `$v = if (`$d.FileNames) { `$d.FileNames } elseif (`$d.SelectedPath) { `$d.SelectedPath } else { `$d.FileName }; Set-Content '$sale' (`"`$r `" + (`$v -join '+'))"
+  $m = [Diagnostics.Stopwatch]::StartNew(); $p = Start-Process pwsh "-STA -NoProfile -File `"$guion`"" -PassThru
+  $ok = Espera { (Titulo) -like $titulo } 20; Di $ok "${nombre}: sale la nuestra, «$(Titulo)», en $($m.ElapsedMilliseconds) ms"
+  if ($ok) {
+    Start-Sleep 2; Di ([U]::GetForegroundWindow() -eq (Ventana).MainWindowHandle) "${nombre}: esta delante"
+    $teclas -split ' ' | ForEach-Object { Teclas $_ }
+    [void](Espera { Test-Path $sale } 8)
+  }
+  $r = if (Test-Path $sale) { Get-Content $sale } else { 'nada' }; Di ($r -eq $espera) "${nombre}: la otra app recibe «$r»"
+  Di (Espera { -not (Ventana) } 6) "${nombre}: y se cierra sola"
+  Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; Get-Process Explorador -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Stop-Process -Force; Start-Sleep -Milliseconds 500
+}
+Intenta 'elegir' {
+  Cierra; Start-Process $instalada '--portero'; Start-Sleep 3
+  $x = Portero; Di ($x.Count -eq 1) "el portero espera ($($x.Count))"
+  $u = Get-Process -Id $x[0].ProcessId; Di ($u.PrivateMemorySize64 -lt 6MB) ("y ocupa {0:N1} MB propios" -f ($u.PrivateMemorySize64 / 1MB))
+  $abrir = "New-Object System.Windows.Forms.OpenFileDialog -Property @{ Filter = 'Textos|*.txt'; InitialDirectory = '$c' }"
+  Pide 'abrir' $abrir '{HOME} {ENTER}' 'Elige*' "OK $(Join-Path $c 'dos.txt')"
+  Pide 'varios' ($abrir -replace '\}$', '; Multiselect = $true }') '^a {ENTER}' 'Elige*' "OK $(('dos', 'tres', 'uno' | ForEach-Object { Join-Path $c "$_.txt" }) -join '+')"
+  Pide 'cancelar' $abrir '{ESC}' 'Elige*' 'Cancel '
+  Pide 'guardar' "New-Object System.Windows.Forms.SaveFileDialog -Property @{ Filter = 'Textos|*.txt'; FileName = 'propuesto'; InitialDirectory = '$c' }" '{ENTER}' 'Guardar*' "OK $(Join-Path $c 'propuesto.txt')"
+  Pide 'carpeta' "New-Object System.Windows.Forms.FolderBrowserDialog -Property @{ SelectedPath = '$c' }" '^{ENTER}' 'Elige una carpeta*' "OK $c"
+}
+Intenta 'navegador' {
+  $w = Join-Path $t 'pagina.html'; Set-Content $w '<title>espera</title><input type=file autofocus onchange="document.title = this.files[0].name + this.files[0].size">'
+  $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+  Start-Process $edge "--no-first-run --no-default-browser-check --user-data-dir=`"$t\edge`" --new-window `"file:///$($w -replace '\\', '/')`""
+  $e = { Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1 }
+  [void](Espera { (& $e).MainWindowTitle -like 'espera*' } 30); Start-Sleep 2; [void][U]::SetForegroundWindow((& $e).MainWindowHandle); Start-Sleep 1
+  Teclas ' '
+  $ok = Espera { (Titulo) -like 'Elige*' } 15; Di $ok "un navegador pide un archivo y sale la nuestra: «$(Titulo)» («$((& $e).MainWindowTitle)»)"
+  if ($ok) { Start-Sleep 2; Teclas '^l'; Set-Clipboard $c; Teclas '^v'; Teclas '{ENTER}'; Start-Sleep 2; Teclas '{HOME}'; Teclas '{ENTER}' }
+  Di (Espera { (& $e).MainWindowTitle -like 'dos.txt*' } 10) "y la pagina lo recibe: «$((& $e).MainWindowTitle)»"
+  Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
 }
 Intenta 'quitar' {
   Cierra; Start-Process $instalada; [void](Espera { Ventana }); Start-Sleep 2; Coloca
-  Siempre
+  Siempre 4
   Di (Espera { -not (Test-Path $orden) }) 'al desactivarla, el registro queda como estaba'
 }
 Cierra

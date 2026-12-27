@@ -13,6 +13,61 @@ export struct Fila {
 }
 export struct Lugar { nombre: string, detalle: string, disco: bool, uso: float, icono: int, tinte: color, y: length }
 export struct Rotulo { texto: string, y: length }
+export struct Disco { nombre: string, libre: string, total: string, uso: float, icono: int, lugar: int }
+
+// Un disco en «Este equipo», con lo que le queda.
+component Tarjeta-disco {
+    in property <Disco> d;
+    in property <int> i;
+    in property <bool> actual;
+    callback pulsada(bool);
+    callback menu(length, length);
+    callback encima();
+    property <bool> vista;
+    init => { vista = true; }
+    property <float> v: vista ? 1 : 0;
+    animate v { duration: 300ms; delay: i * 45ms; easing: ease-out; }
+    property <float> cerca: td.has-hover ? 1 : 0;
+    animate cerca { duration: 260ms; easing: spring(0.4); }
+    opacity: v;
+    accessible-role: button; accessible-label: d.nombre + ", " + d.libre + " " + d.total;
+    accessible-action-default => { root.pulsada(false); }
+    Rectangle {
+        y: 14px * (1 - root.v) - 2px * root.cerca; height: parent.height;
+        border-radius: 14px; background: td.has-hover ? Tema.encima : Tema.alto;
+        border-width: 1.5px; border-color: root.actual ? Tema.acento : td.has-hover ? Tema.acento.with-alpha(0.45) : Tema.linea;
+        animate background, border-color { duration: 140ms; }
+        Rectangle {
+            x: 16px; y: 16px; width: 42px; height: 42px; border-radius: 12px; background: Tema.elegido;
+            Icono { width: 24px; height: 24px; n: root.d.icono; tinte: Tema.acento; }
+        }
+        Text { x: 70px; y: 17px; width: parent.width - 84px; text: root.d.nombre; color: Tema.texto; font-size: 15px; font-weight: 600; overflow: elide; }
+        Text { x: 70px; y: 39px; width: parent.width - 84px; text: root.d.uso > 0 ? round(root.d.uso * 100) + " % lleno" : ""; color: root.d.uso > 0.9 ? Tema.error : Tema.tenue; font-size: 12px; overflow: elide; }
+        Rectangle {
+            x: 16px; y: 74px; width: parent.width - 32px; height: 8px; border-radius: 4px; background: Tema.linea; clip: true;
+            Rectangle {
+                property <float> lleno: root.vista ? root.d.uso : 0;
+                animate lleno { duration: 800ms; delay: 140ms + root.i * 45ms; easing: spring(0); }
+                visible: root.d.uso > 0;
+                x: 0; width: max(8px, parent.width * self.lleno); border-radius: 4px;
+                background: root.d.uso > 0.9 ? #e76f58 : @linear-gradient(90deg, Tema.acento, Tema.acento2);
+            }
+        }
+        HorizontalLayout {
+            x: 16px; y: 92px; width: parent.width - 32px; height: 18px;
+            Text { text: root.d.libre; color: Tema.texto; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+            Text { text: root.d.total; color: Tema.tenue; font-size: 13px; vertical-alignment: center; }
+        }
+    }
+    td := TouchArea {
+        changed has-hover => { if (self.has-hover) { root.encima(); } }
+        clicked => { root.pulsada(false); }
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.middle) { root.pulsada(true); }
+            if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.right) { root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+        }
+    }
+}
 
 // Minimizar, maximizar y cerrar.
 component Boton-ventana {
@@ -61,7 +116,7 @@ component Pestana inherits Rectangle {
     }
     HorizontalLayout {
         padding-left: 12px; padding-right: 5px; spacing: 7px;
-        if root.width > 96px : VerticalLayout { alignment: center; width: 16px; Icono { width: 16px; height: 16px; n: Iconos.clases; opacity: root.actual ? 1 : 0.55; animate opacity { duration: 200ms; } } }
+        if root.width > 96px : VerticalLayout { alignment: center; width: 16px; Icono { width: 16px; height: 16px; n: root.nombre == "Papelera" ? Iconos.papelera : root.nombre == "Este equipo" ? Iconos.equipo : Iconos.clases; tinte: Tema.acento; opacity: root.actual ? 1 : 0.55; animate opacity { duration: 200ms; } } }
         Text {
             text: root.nombre; vertical-alignment: center; overflow: elide; horizontal-stretch: 1;
             color: root.actual ? Tema.texto : Tema.tenue;
@@ -200,18 +255,24 @@ component Accion inherits Rectangle {
 component Boton-dialogo inherits Rectangle {
     in property <string> texto;
     in property <bool> peligro;
+    // El que se espera que se pulse.
+    in property <bool> fuerte;
+    in property <bool> activo: true;
     callback pulsado();
     height: 34px; min-width: 96px; border-radius: 10px;
-    background: peligro ? #c4392b : Tema.alto;
+    background: peligro ? #c4392b : fuerte ? Tema.fuerte : Tema.alto;
+    opacity: activo ? 1 : 0.45;
+    animate opacity { duration: 140ms; }
+    accessible-enabled: activo;
     accessible-role: button; accessible-label: texto;
-    accessible-action-default => { root.pulsado(); }
-    Rectangle { border-radius: 10px; background: root.peligro ? #ffffff : Tema.acento; opacity: bt.has-hover ? 0.14 : 0; animate opacity { duration: 120ms; } }
-    HorizontalLayout { padding-left: 16px; padding-right: 16px; Text { text: root.texto; color: root.peligro ? #ffffff : Tema.texto; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; } }
-    bt := TouchArea { clicked => { root.pulsado(); } }
+    accessible-action-default => { if (root.activo) { root.pulsado(); } }
+    Rectangle { border-radius: 10px; background: root.peligro || root.fuerte ? #ffffff : Tema.acento; opacity: bt.has-hover ? 0.14 : 0; animate opacity { duration: 120ms; } }
+    HorizontalLayout { padding-left: 16px; padding-right: 16px; Text { text: root.texto; color: root.peligro || root.fuerte ? #ffffff : Tema.texto; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; } }
+    bt := TouchArea { enabled: root.activo; clicked => { root.pulsado(); } }
 }
 
 export component App inherits Window {
-    title: titulo + " - Explorador";
+    title: elige == 0 ? titulo + " - Explorador" : elige-titulo;
     in property <string> titulo;
     icon: @image-url("icono.png");
     in property <length> ancho-inicial: 1160px;
@@ -232,6 +293,13 @@ export component App inherits Window {
     in property <[Lugar]> lugares;
     in property <[Rotulo]> rotulos;
     in property <int> lugar: -1;
+    // «Este equipo»: los discos, y en cual esta el teclado.
+    in property <bool> equipo;
+    in property <[Disco]> discos;
+    in-out property <int> disco: 0;
+    property <int> disco-cols: max(1, floor((zona.width - 20px) / 280px));
+    // Se ve lo borrado.
+    in property <bool> papelera;
     in property <[string]> migas;
     in property <[Fila]> filas;
     in property <string> ruta;
@@ -285,6 +353,23 @@ export component App inherits Window {
     out property <int> v-caja-h: floor(clamp(root.height * 0.45, 120px, 340px) / 1phx);
     changed v-caja-w => { root.vista-cambiada(); }
     changed v-caja-h => { root.vista-cambiada(); }
+
+    // Otra app pide un archivo: 1 abrir, 2 guardar, 3 una carpeta. Con 0, la app de siempre.
+    in property <int> elige;
+    in property <string> elige-titulo;
+    // Lo que hay elegido, y si con eso se puede aceptar.
+    in property <string> elige-cual;
+    in property <bool> elige-puede;
+    // Los tipos que acepta la otra app, y si solo se ven esos.
+    in property <string> elige-tipos;
+    in property <bool> elige-solo;
+    in-out property <string> elige-nombre <=> caja-elige.text;
+    callback elige-aceptar();
+    callback elige-cancelar();
+    callback elige-windows();
+    callback elige-filtrar();
+    callback elige-nombrado();
+    public function elige-escribir(hasta: int) { caja-elige.focus(); caja-elige.elegir-hasta(hasta); }
 
     callback ir(string);
     callback ir-lugar(int, bool);
@@ -669,12 +754,18 @@ export component App inherits Window {
                 if (e.text == Key.Tab || e.text == Key.Backtab || e.text == Key.F2) { return accept; }
                 return reject;
             }
+            if (caja-elige.has-focus && !e.modifiers.control && !e.modifiers.alt) {
+                if (e.text == Key.Escape) { root.elige-cancelar(); return accept; }
+                if (e.text == Key.Tab || e.text == Key.Backtab || e.text == Key.DownArrow || e.text == Key.UpArrow) { teclas.focus(); return accept; }
+                if (e.text != Key.F1 && e.text != Key.F5) { return reject; }
+            }
             if (e.modifiers.control && !e.modifiers.alt) {
                 if (e.modifiers.shift && e.text.to-lowercase() == "f") { if (!root.hondo) { root.alternar-hondo(); } caja-filtro.focus(); caja-filtro.select-all(); return accept; }
                 if (e.modifiers.shift && e.text.to-lowercase() == "n") { root.nuevo(true); return accept; }
                 if (e.modifiers.shift && e.text.to-lowercase() == "t") { root.reabrir-pestana(); return accept; }
                 if (e.text.to-lowercase() == "n") { root.otra-ventana(); return accept; }
                 if (e.text.to-lowercase() == "b") { root.ver-lateral = !root.ver-lateral; root.medidas-cambiadas(); return accept; }
+                if (e.text == Key.Return && root.elige != 0 && !caja-ruta.has-focus) { root.elige-aceptar(); return accept; }
                 if (e.text == Key.Return && !caja-ruta.has-focus) { if (root.elegido >= 0) { root.abrir-aparte(root.elegido); } return accept; }
                 if (e.text.to-lowercase() == "l") { root.editar-ruta(); return accept; }
                 if (e.text.to-lowercase() == "f") { caja-filtro.focus(); caja-filtro.select-all(); return accept; }
@@ -708,6 +799,13 @@ export component App inherits Window {
                 if (e.text == Key.Tab || e.text == Key.Backtab) { root.completar(caja-ruta.text, e.text == Key.Backtab || e.modifiers.shift); return accept; }
                 return reject;
             }
+            if (root.equipo && !caja-filtro.has-focus && root.discos.length > 0) {
+                if (e.text == Key.RightArrow) { root.disco = min(root.disco + 1, root.discos.length - 1); return accept; }
+                if (e.text == Key.LeftArrow) { root.disco = max(root.disco - 1, 0); return accept; }
+                if (e.text == Key.DownArrow) { root.disco = root.disco + root.disco-cols < root.discos.length ? root.disco + root.disco-cols : root.disco; return accept; }
+                if (e.text == Key.UpArrow) { root.disco = root.disco >= root.disco-cols ? root.disco - root.disco-cols : root.disco; return accept; }
+                if (e.text == Key.Return) { root.ir-lugar(root.discos[root.disco].lugar, false); return accept; }
+            }
             if (e.text == Key.F2) { root.empezar-renombre(); return accept; }
             if (e.text == Key.DownArrow) { teclas.focus(); root.mover(root.elegido < 0 ? 0 : root.elegido + root.cols, e.modifiers.shift, false); return accept; }
             if (e.text == Key.UpArrow) { teclas.focus(); root.mover(root.elegido < root.cols ? (root.cuadricula ? root.elegido : 0) : root.elegido - root.cols, e.modifiers.shift, false); return accept; }
@@ -722,6 +820,7 @@ export component App inherits Window {
                 if (caja-filtro.text != "") { caja-filtro.text = ""; root.filtrar(""); }
                 else if (root.mirada != "") { root.cerrar-mirada(); }
                 else if (root.completa) { root.alternar-completa(); }
+                else if (root.elige != 0) { root.elige-cancelar(); }
                 teclas.focus(); return accept;
             }
             return reject;
@@ -951,13 +1050,27 @@ export component App inherits Window {
                                     Accion { icono: Iconos.cerrar; texto: "Volver"; pulsada => { root.cerrar-mirada(); } }
                                 }
                             }
+                            if root.papelera : Rectangle {
+                                height: 46px; background: Tema.elegido.with-alpha(0.45);
+                                property <float> v;
+                                animate v { duration: 260ms; easing: ease-out; }
+                                init => { v = 1; }
+                                HorizontalLayout {
+                                    x: -14px * (1 - parent.v); opacity: parent.v;
+                                    padding-left: 18px; padding-right: 10px; padding-top: 6px; padding-bottom: 6px; spacing: 10px;
+                                    VerticalLayout { alignment: center; width: 18px; Icono { width: 18px; height: 18px; n: Iconos.papelera; tinte: Tema.acento; } }
+                                    Text { text: root.ancho-lista > 620px ? "Lo que has borrado, por si te arrepientes" : "Papelera"; color: Tema.texto; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 40px; }
+                                    if root.filas.length > 0 : Accion { icono: Iconos.deshacer; texto: root.cuantas > 0 ? "Restaurar (" + root.cuantas + ")" : "Restaurar todo"; pulsada => { root.hacer(root.cuantas > 0 ? 73 : 74); } }
+                                    if root.filas.length > 0 : Accion { icono: Iconos.papelera; texto: "Vaciar"; peligro: true; pulsada => { root.hacer(29); } }
+                                }
+                            }
                             cabeza := Rectangle {
-                                height: 34px;
+                                height: root.equipo ? 0px : 34px; visible: !root.equipo; clip: root.equipo;
                                 TouchArea { pointer-event(ev) => { if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.right) { root.menu-columnas(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } } }
                                 HorizontalLayout {
                                     padding-top: 3px; padding-left: 48px; padding-right: 24px; spacing: 11px;
                                     Columna { horizontal-stretch: 1; texto: "Nombre"; actual: root.orden == 0; baja: root.baja; pulsado => { root.ordenar(0); } menu(x, y) => { root.menu-columnas(x, y); } }
-                                    if root.ver-fecha : Columna { width: root.c-fecha; texto: "Modificado"; actual: root.orden == 1; baja: root.baja; pulsado => { root.ordenar(1); } menu(x, y) => { root.menu-columnas(x, y); } }
+                                    if root.ver-fecha : Columna { width: root.c-fecha; texto: root.papelera ? "Eliminado" : "Modificado"; actual: root.orden == 1; baja: root.baja; pulsado => { root.ordenar(1); } menu(x, y) => { root.menu-columnas(x, y); } }
                                     if root.ver-creada : Columna { width: root.c-creada; texto: "Creado"; actual: root.orden == 4; baja: root.baja; pulsado => { root.ordenar(4); } menu(x, y) => { root.menu-columnas(x, y); } }
                                     if root.ver-tipo : Columna { width: root.c-tipo; texto: "Tipo"; actual: root.orden == 2; baja: root.baja; pulsado => { root.ordenar(2); } menu(x, y) => { root.menu-columnas(x, y); } }
                                     if root.ver-tam : Columna { width: root.w-tam; texto: "Tamaño"; derecha: true; actual: root.orden == 3; baja: root.baja; pulsado => { root.ordenar(3); } menu(x, y) => { root.menu-columnas(x, y); } }
@@ -1083,7 +1196,7 @@ export component App inherits Window {
                                                     } else if (ev.kind == PointerEventKind.cancel) { self.arrastra = false; root.no-apuntar(); }
                                                 }
                                                 moved => {
-                                                    if (self.pressed && !self.arrastra && celda.f.elegida && abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y) > 9px) { self.arrastra = true; root.arrastrando = true; }
+                                                    if (self.pressed && !self.arrastra && celda.f.elegida && !root.papelera && abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y) > 9px) { self.arrastra = true; root.arrastrando = true; }
                                                     if (self.arrastra) {
                                                         root.raton-y = self.absolute-position.y + self.mouse-y - zona.absolute-position.y;
                                                         root.apuntar(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, true);
@@ -1164,6 +1277,19 @@ export component App inherits Window {
                                     changed has-focus => { if (!self.has-focus && !menu.abierto) { root.acabar-nombre(true); } }
                                 }
                                 // Carpeta vacia, sin resultados o error
+                                if root.equipo : ScrollView {
+                                    content-width: self.visible-width;
+                                    content-height: 20px + ceil(root.discos.length / root.disco-cols) * 138px;
+                                    for d[i] in root.discos : Tarjeta-disco {
+                                        property <length> an: (zona.width - 24px) / root.disco-cols;
+                                        x: 12px + mod(i, root.disco-cols) * self.an + 5px; y: 14px + floor(i / root.disco-cols) * 138px;
+                                        width: self.an - 10px; height: 124px;
+                                        d: d; i: i; actual: i == root.disco;
+                                        encima => { root.disco = i; }
+                                        pulsada(aparte) => { root.ir-lugar(d.lugar, aparte); }
+                                        menu(x, y) => { root.menu-lugar(d.lugar, x, y); }
+                                    }
+                                }
                                 if root.aviso != "" : Rectangle {
                                     property <float> v;
                                     animate v { duration: 280ms; easing: ease-out; }
@@ -1199,9 +1325,10 @@ export component App inherits Window {
                             TouchArea { }
                             acciones := HorizontalLayout {
                                 padding: 4px; spacing: 1px;
-                                Accion { icono: Iconos.copiar; texto: "Copiar"; pulsada => { root.hacer(4); } }
-                                Accion { icono: Iconos.cortar; texto: "Cortar"; pulsada => { root.hacer(5); } }
-                                if root.ancho-lista > 480px : Accion { icono: Iconos.lapiz; texto: "Renombrar"; pulsada => { root.empezar-renombre(); } }
+                                if root.papelera : Accion { icono: Iconos.deshacer; texto: "Restaurar"; pulsada => { root.hacer(73); } }
+                                if !root.papelera : Accion { icono: Iconos.copiar; texto: "Copiar"; pulsada => { root.hacer(4); } }
+                                if !root.papelera : Accion { icono: Iconos.cortar; texto: "Cortar"; pulsada => { root.hacer(5); } }
+                                if root.ancho-lista > 480px && !root.papelera : Accion { icono: Iconos.lapiz; texto: "Renombrar"; pulsada => { root.empezar-renombre(); } }
                                 Accion { icono: Iconos.papelera; texto: "Eliminar"; peligro: true; pulsada => { root.hacer(9); } }
                             }
                         }
@@ -1277,6 +1404,35 @@ export component App inherits Window {
                   fin => { root.medidas-cambiadas(); }
                   doble => { root.v-elegido = 0px; }
               }
+            }
+
+            // Otra app espera un archivo: aqui se le da.
+            Rectangle {
+                height: root.elige == 0 ? 0px : 58px; clip: true; visible: root.elige != 0;
+                HorizontalLayout {
+                    padding-left: 12px; padding-right: 12px; padding-top: 12px; padding-bottom: 12px; spacing: 9px;
+                    if root.elige != 2 : Rectangle {
+                        horizontal-stretch: 1; min-width: 80px; border-radius: 10px; background: Tema.panel; border-width: 1px; border-color: root.elige-puede ? Tema.acento.with-alpha(0.55) : Tema.linea;
+                        animate border-color { duration: 180ms; }
+                        HorizontalLayout {
+                            padding-left: 12px; padding-right: 12px;
+                            Text { text: root.elige-cual; color: root.elige-puede ? Tema.texto : Tema.tenue; font-weight: root.elige-puede ? 600 : 400; vertical-alignment: center; overflow: elide; }
+                        }
+                    }
+                    caja-elige := Caja {
+                        visible: root.elige == 2; width: root.elige == 2 ? max(80px, root.width - 24px - 18px - botones-elige.preferred-width) : 0px;
+                        pista: "Nombre del archivo";
+                        accepted => { root.elige-aceptar(); }
+                        edited => { root.elige-nombrado(); }
+                    }
+                    botones-elige := HorizontalLayout {
+                        spacing: 9px; horizontal-stretch: 0;
+                        if root.elige-tipos != "" : Boton-dialogo { texto: root.elige-solo ? root.elige-tipos : "Todos los archivos"; pulsado => { root.elige-filtrar(); } }
+                        if root.width > 760px : Boton-dialogo { texto: "Usar el de Windows"; pulsado => { root.elige-windows(); } }
+                        Boton-dialogo { texto: "Cancelar"; pulsado => { root.elige-cancelar(); } }
+                        Boton-dialogo { texto: root.elige == 2 ? "Guardar" : root.elige == 3 ? "Elegir esta" : "Abrir"; fuerte: true; activo: root.elige-puede; pulsado => { root.elige-aceptar(); } }
+                    }
+                }
             }
 
             // Estado

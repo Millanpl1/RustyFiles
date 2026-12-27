@@ -20,11 +20,18 @@ pub struct Entrada {
     pub oculto: bool,
     /// Los que son iguales entre si llevan el mismo numero. 0: no se ha mirado.
     pub grupo: u32,
+    /// De donde era, si esta en la papelera.
+    pub de: Option<Box<std::path::PathBuf>>,
 }
 
 impl Entrada {
     pub fn corto(&self) -> &OsStr {
-        Path::new(&*self.nombre).file_name().unwrap_or(&self.nombre)
+        self.de.as_ref().map_or(Path::new(&*self.nombre), |d| d).file_name().unwrap_or(&self.nombre)
+    }
+
+    /// En que carpeta esta, si no es en la que se ve: en una busqueda, o en la papelera.
+    pub fn dentro(&self) -> Option<&Path> {
+        self.de.as_ref().map_or(Path::new(&*self.nombre), |d| d).parent().filter(|p| !p.as_os_str().is_empty())
     }
 
     /// `m` es la del propio archivo, sin seguir accesos.
@@ -49,6 +56,7 @@ impl Entrada {
             dir: m.is_dir(),
             oculto,
             grupo: 0,
+            de: None,
         }
     }
 }
@@ -305,7 +313,7 @@ mod pruebas {
     use super::*;
 
     fn e(n: &str, tam: u64, dir: bool, oculto: bool) -> Entrada {
-        Entrada { nombre: OsStr::new(n).into(), tam: Cell::new(tam), medida: Cell::new(!dir), fecha: tam as i64, creada: -(tam as i64), dir, oculto, grupo: 0 }
+        Entrada { nombre: OsStr::new(n).into(), tam: Cell::new(tam), medida: Cell::new(!dir), fecha: tam as i64, creada: -(tam as i64), dir, oculto, grupo: 0, de: None }
     }
     fn nombres(v: &[Entrada], r: Vec<u32>) -> Vec<String> {
         r.into_iter().map(|i| v[i as usize].nombre.to_string_lossy().into_owned()).collect()

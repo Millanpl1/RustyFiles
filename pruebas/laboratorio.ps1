@@ -24,7 +24,7 @@ public static class L {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
   [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, long[] v, int t);
   // Una tecla: INPUT de 40 bytes, con type=1, wVk y dwFlags.
-  public static uint Tecla(int vk, bool suelta) { return SendInput(1, new long[] { 1, vk | (suelta ? 2L << 32 : 0), 0, 0, 0 }, 40); }
+  public static uint Tecla(int vk, bool suelta) { return SendInput(1, new long[] { 1, (long)(uint)vk | (suelta ? 2L << 32 : 0L), 0, 0, 0 }, 40); }
   static string C(IntPtr h) { var c = new StringBuilder(200); GetClassNameW(h, c, 200); return c.ToString(); }
   static string T(IntPtr h) { var t = new StringBuilder(300); IntPtr r; SendMessageTimeoutW(h, 13, (IntPtr)300, t, 2, 500, out r); return t.ToString(); }
   public static bool Pon(IntPtr h, string t) { IntPtr r; return SendMessageTimeoutW(h, 12, IntPtr.Zero, t, 2, 3000, out r) != IntPtr.Zero; }

@@ -83,7 +83,7 @@ impl Ajustes {
     /// Quita las pestanas de discos que ahora no estan puestos.
     pub fn pestanas_que_estan(&mut self) {
         let era = self.pestanas.get(self.activa).cloned();
-        self.pestanas.retain(|r| crate::sistema::puede_estar(r));
+        self.pestanas.retain(|r| crate::sistema::especial(r) || crate::sistema::puede_estar(r));
         self.activa = self.pestanas.iter().position(|r| Some(r) == era.as_ref()).unwrap_or(0);
     }
 
@@ -128,14 +128,14 @@ impl Ajustes {
                 "ancho" => a.ancho = n.unwrap_or(1160).clamp(640, 8000) as u32,
                 "alto" => a.alto = n.unwrap_or(720).clamp(380, 8000) as u32,
                 "fijado" if a.fijados.len() < 40 && Path::new(v).is_absolute() => a.fijados.push(v.into()),
-                "pestana" if a.pestanas.len() < crate::MAX_PESTANAS && Path::new(v).is_absolute() => a.pestanas.push(v.into()),
+                "pestana" if a.pestanas.len() < crate::MAX_PESTANAS && (Path::new(v).is_absolute() || crate::sistema::especial(Path::new(v))) => a.pestanas.push(v.into()),
                 "activa" => a.activa = n.unwrap_or(0).max(0) as usize,
                 "lateral" => a.lateral = si,
                 "extensiones" => a.extensiones = si,
                 "grupos" => a.grupos = si,
                 "vista" if a.vistas.len() < 300 => {
                     let p: Vec<&str> = v.splitn(5, '|').collect();
-                    if let [c, m, o, b, r] = p[..] && Path::new(r).is_absolute() {
+                    if let [c, m, o, b, r] = p[..] && (Path::new(r).is_absolute() || crate::sistema::especial(Path::new(r))) {
                         let n = |t: &str, hasta| t.parse().unwrap_or(0).clamp(0, hasta);
                         a.vistas.push((r.into(), Vista { cuadricula: c == "si", mosaico: n(m, 3), columna: n(o, 4), baja: b == "si" }));
                     }

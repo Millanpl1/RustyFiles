@@ -8,11 +8,14 @@ mod archivos;
 #[cfg(windows)]
 mod ayudante;
 mod carpeta;
+mod elegir;
 mod foto;
 mod iconos;
 mod medir;
 mod minis;
 mod papelera;
+#[cfg(windows)]
+mod portero;
 mod previa;
 #[cfg(all(test, not(windows)))]
 mod pruebas;
@@ -154,7 +157,8 @@ impl Filas {
     }
 
     fn buscar(&self, r: &Path) -> Option<usize> {
-        let n = r.strip_prefix(&self.carpeta).ok()?.as_os_str();
+        // Lo de la papelera lleva la ruta entera.
+        let n = r.strip_prefix(&self.carpeta).unwrap_or(r).as_os_str();
         let todo = self.todo.borrow();
         self.vista.borrow().iter().position(|&j| *todo[j as usize].nombre == *n)
     }
@@ -186,7 +190,7 @@ impl Model for Filas {
         self.con_entrada(i, |e| {
             let corto = e.corto();
             let (clase, tipo) = carpeta::clase(corto, e.dir);
-            let dentro = Path::new(&*e.nombre).parent().filter(|p| !p.as_os_str().is_empty());
+            let dentro = e.dentro();
             let ruta = (self.con_minis && !e.dir || !self.cortadas.is_empty()).then(|| self.carpeta.join(&*e.nombre));
             let cortada = ruta.as_ref().is_some_and(|r| self.cortadas.contains(r));
             let mini = ruta.filter(|_| self.con_minis && !e.dir).and_then(|r| minis::de(r, e.fecha));
@@ -262,6 +266,8 @@ struct Estado {
     general: Option<Vista>,
     /// Lo que se va proponiendo con Tab al escribir la ruta, y por cual va.
     propuestas: (Vec<String>, usize),
+    /// Otra app espera que se le elija algo.
+    encargo: Option<Rc<elegir::Encargo>>,
     /// La carpeta de Descargas, cuando ya se ha preguntado por ella.
     descargas: Option<Option<PathBuf>>,
     /// La lectura que esta en camino: de que carpeta y que hacer cuando llegue.
@@ -289,11 +295,15 @@ struct Estado {
     m_migas: Rc<VecModel<SharedString>>,
     m_lugares: Rc<VecModel<Lugar>>,
     m_rotulos: Rc<VecModel<Rotulo>>,
+    m_discos: Rc<VecModel<Disco>>,
+    /// La lista de lo ultimo que cambio se pidio desde la barra de la izquierda.
+    recientes: bool,
 }
 
 #[derive(Clone, PartialEq)]
 struct Pedido {
     ruta: PathBuf,
+    nombre: String,
     fecha: i64,
     tam: u64,
     clase: i32,
@@ -359,6 +369,7 @@ fn vigilar(v: Option<(PathBuf, Option<SystemTime>)>) {
 }
 
 fn fecha_de(r: &Path) -> Option<SystemTime> {
+    if papelera::es(r) { return papelera::fecha(); }
     std::fs::metadata(r).and_then(|m| m.modified()).ok()
 }
 
@@ -374,7 +385,7 @@ fn hoy() -> i64 {
 
 /// Si lo escrito en la caja obliga a mirar en las subcarpetas.
 fn hay_que_buscar(s: &Estado, filtro: &str) -> bool {
-    s.error.is_none() && !filtro.trim().is_empty() && (s.hondo || !carpeta::Filtro::new(filtro, 0).dentro.is_empty())
+    s.error.is_none() && !sistema::especial(&s.leida) && !filtro.trim().is_empty() && (s.hondo || !carpeta::Filtro::new(filtro, 0).dentro.is_empty())
 }
 
 // ---------- Carpetas que se ven a su manera ----------
@@ -397,8 +408,8 @@ fn es_descargas(s: &mut Estado) -> bool {
 /// Al llegar a una carpeta: la suya si la tiene, y si no la de todas.
 fn su_vista(s: &mut Estado) {
     let suya = s.ajustes.vistas.iter().find(|v| v.0 == s.leida).map(|v| v.1)
-        // En Descargas se va a buscar lo que se acaba de bajar.
-        .or_else(|| es_descargas(s).then(|| Vista { columna: 1, baja: true, ..s.general.unwrap_or_else(|| vista_de(s)) }));
+        // En Descargas se va a buscar lo que se acaba de bajar, y en la papelera lo que se acaba de borrar.
+        .or_else(|| (es_descargas(s) || papelera::es(&s.leida)).then(|| Vista { columna: 1, baja: true, ..s.general.unwrap_or_else(|| vista_de(s)) }));
     match (suya, s.general) {
         (Some(v), g) => {
             if g.is_none() { s.general = Some(vista_de(s)); }
@@ -417,7 +428,7 @@ fn anotar_vista(s: &mut Estado) {
     if s.general.is_none() { return; }
     let v = vista_de(s);
     if let Some(x) = s.ajustes.vistas.iter_mut().find(|x| x.0 == s.leida) { x.1 = v; }
-    else if es_descargas(s) { let r = s.leida.clone(); s.ajustes.vistas.push((r, v)); }
+    else if es_descargas(s) || papelera::es(&s.leida) { let r = s.leida.clone(); s.ajustes.vistas.push((r, v)); }
 }
 
 fn recordar_vista(app: &App) {
@@ -481,7 +492,7 @@ fn pintar(app: &App) {
         igualar(&s.m_pestanas, s.pestanas.iter().map(|p| nombre_de(&p.ruta).into()).collect());
         let p = &s.pestanas[s.activa];
         let m = migas(&p.ruta);
-        let corta = m.first().is_some_and(|r| r.parent().is_some());
+        let corta = m.first().is_some_and(|r| r.parent().is_some_and(|p| !p.as_os_str().is_empty()));
         igualar(&s.m_migas, m.iter().enumerate().map(|(i, r)| {
             let n = nombre_de(r);
             if corta && i == 0 { "…".into() }
@@ -493,8 +504,12 @@ fn pintar(app: &App) {
         app.set_ruta(p.ruta.to_string_lossy().as_ref().into());
         app.set_puede_atras(!p.atras.is_empty());
         app.set_puede_adelante(!p.adelante.is_empty());
-        app.set_puede_subir(p.ruta.parent().is_some());
-        app.set_lugar(lugar_de(s.sitios.iter().map(|s| s.ruta.as_path()), &p.ruta).map_or(-1, |i| i as i32));
+        app.set_puede_subir(!sistema::es_equipo(&p.ruta));
+        // Lo pedido desde «Recientes» se marca ahi desde el principio, aunque por dentro sea la carpeta de inicio.
+        let pedidos = s.pendiente.as_ref().is_some_and(|(r, c)| *r == p.ruta && c.despues == Some(acciones::RECIENTES));
+        let recientes = pedidos || s.recientes && s.mirada == Some(Mirada::Recientes);
+        let i = if recientes { s.sitios.iter().position(|l| l.clase == sistema::Clase::Recientes) } else { None };
+        app.set_lugar(i.or_else(|| lugar_de(s.sitios.iter().map(|s| s.ruta.as_path()), &p.ruta)).map_or(-1, |i| i as i32));
         // Si se apaga el ordenador sin cerrar la app, que las pestanas no se pierdan.
         if s.recordar && (s.ajustes.activa != s.activa || !s.pestanas.iter().map(|p| &p.ruta).eq(&s.ajustes.pestanas)) {
             let d = app.as_weak();
@@ -530,7 +545,8 @@ fn cargar(app: &App, como: Llegada) {
         // Antes de leer: si algo cambia a mitad, se nota despues.
         let cuando = fecha_de(&ruta);
         let r = std::panic::catch_unwind(|| {
-            let mut v = carpeta::leer(&ruta, vigente)?;
+            if sistema::es_equipo(&ruta) { return Ok(vec![]); }
+            let mut v = if papelera::es(&ruta) { papelera::listar(vigente) } else { carpeta::leer(&ruta, vigente)? };
             carpeta::ordenar(&mut v);
             Ok(v)
         }).unwrap_or_else(|_| Err(std::io::Error::other("fallo interno")));
@@ -595,7 +611,8 @@ fn mostrar(app: &App, como: Llegada) {
         let con_pesos = s.pesos.is_some() && s.hallados.is_none() || s.mirada == Some(Mirada::Grandes);
         // Lo que mas ocupa suele estar escondido: al medir se ve todo.
         let hoy = hoy();
-        let vista = carpeta::vista(&todo.borrow(), &carpeta::Filtro::new(filtro, hoy), s.ajustes.ocultos || con_pesos || s.hallados.is_some(), orden, con_pesos && orden.columna == 3);
+        let mut vista = carpeta::vista(&todo.borrow(), &carpeta::Filtro::new(filtro, hoy), s.ajustes.ocultos || con_pesos || s.hallados.is_some(), orden, con_pesos && orden.columna == 3);
+        if let Some(e) = &s.encargo { let t = todo.borrow(); vista.retain(|&j| e.se_ve(&t[j as usize])); }
         let (mut foco, mut marcadas, mut mayor) = (None, vec![false; vista.len()], 0);
         {
             let t = todo.borrow();
@@ -615,9 +632,20 @@ fn mostrar(app: &App, como: Llegada) {
         s.filas = Rc::new(Filas {
             carpeta: s.leida.clone(), todo, vista: vista.into(), marcadas: marcadas.into(), cortadas: s.acciones.cortadas.clone(),
             con_minis: s.ajustes.cuadricula && s.pesos.is_none() && s.mirada.is_none(), con_pesos,
-            con_ext: s.ajustes.extensiones, grupos: (s.ajustes.grupos || matches!(orden.columna, 1 | 4) && s.descargas.as_ref().is_some_and(|d| d.as_ref() == Some(&s.leida)) || s.mirada == Some(Mirada::Recientes)).then_some((orden.columna, hoy)),
+            con_ext: s.ajustes.extensiones, grupos: (s.ajustes.grupos || matches!(orden.columna, 1 | 4) && (papelera::es(&s.leida) || s.descargas.as_ref().is_some_and(|d| d.as_ref() == Some(&s.leida))) || s.mirada == Some(Mirada::Recientes)).then_some((orden.columna, hoy)),
             mayor: mayor.into(), aviso: ModelNotify::default(),
         });
+        app.set_papelera(papelera::es(&s.leida));
+        let equipo = sistema::es_equipo(&s.leida);
+        if equipo && !app.get_equipo() {
+            // El teclado empieza en el disco del que se viene.
+            let p = &s.pestanas[s.activa];
+            let vengo = p.atras.last().or(p.adelante.last());
+            let i = s.sitios.iter().filter(|l| l.clase == sistema::Clase::Disco).enumerate()
+                .filter(|(_, l)| vengo.is_some_and(|v| v.starts_with(&l.ruta))).max_by_key(|(_, l)| l.ruta.as_os_str().len()).map_or(0, |(i, _)| i);
+            app.set_disco(i as i32);
+        }
+        app.set_equipo(equipo);
         app.set_orden(orden.columna);
         app.set_baja(orden.baja);
         app.set_hondo(s.hondo);
@@ -682,6 +710,16 @@ fn poner_estado(app: &App) {
             };
         } else if n < total {
             estado += &format!(" · {} sin mostrar", total - n);
+        } else if papelera::es(&s.leida) && n > 0 {
+            estado += &format!(" · {} en total", tamano(s.filas.todo.borrow().iter().map(|e| e.tam.get()).sum()));
+        }
+        if sistema::es_equipo(&s.leida) {
+            let v: Vec<_> = s.sitios.iter().filter(|l| l.clase == sistema::Clase::Disco).collect();
+            let (libre, total) = v.iter().fold((0, 0), |a, l| (a.0 + l.espacio.0, a.1 + l.espacio.1));
+            estado = if v.len() == 1 { "1 disco".into() } else { format!("{} discos", v.len()) };
+            if total > 0 { estado += &format!(" · {} libres de {} en total", tamano(libre), tamano(total)); }
+            app.set_hay_error(false);
+            return (estado, String::new(), String::new(), "");
         }
         let (a, d, b) = match &s.error {
             Some(e) => {
@@ -696,6 +734,8 @@ fn poner_estado(app: &App) {
             None if s.mirada.is_some() => (format!("Nada coincide con «{filtro}»"), "Pulsa Esc para quitar el filtro.".into(), ""),
             None if s.hallados.is_some() => (format!("Nada coincide con «{filtro}»"), "Tampoco en las subcarpetas. Pulsa Esc para quitar el filtro.".into(), ""),
             None if !filtro.is_empty() => (format!("Nada coincide con «{filtro}»"), "Pulsa Esc para quitar el filtro.".into(), "Buscar en las subcarpetas"),
+            None if s.encargo.is_some() && total > 0 => ("Aquí no hay nada que sirva".into(), if s.encargo.as_ref().is_some_and(|e| e.que == elegir::Que::Carpeta) { "No hay más carpetas dentro de esta." } else { "Los demás archivos no son de los que pide la otra app." }.into(), ""),
+            None if papelera::es(&s.leida) => ("La papelera está vacía".into(), "Aquí llega lo que borras, por si te arrepientes.".into(), ""),
             None if total > 0 => ("Aquí solo hay archivos ocultos".into(), "Pulsa Ctrl+H para verlos.".into(), "Mostrar los ocultos"),
             None => ("Esta carpeta está vacía".into(), String::new(), ""),
         };
@@ -728,7 +768,8 @@ fn eleccion_cambiada(app: &App) {
     app.set_cuantas(v.len() as i32);
     let que = if v.len() == 1 { "1 elegido".into() } else { format!("{} elegidos", v.len()) };
     app.set_seleccion(if v.is_empty() { "".into() } else if sabida { format!("{que} · {}", tamano(suma)).into() } else { que.into() });
-    app.set_arr_texto(match v.as_slice() { [i] => f.nombre(*i).map(|n| nombre_de(Path::new(&n))).unwrap_or_default(), v => format!("{} elementos", v.len()) }.into());
+    app.set_arr_texto(match v.as_slice() { [i] => f.con_entrada(*i, |e| visible(e.corto())).unwrap_or_default(), v => format!("{} elementos", v.len()) }.into());
+    elegir::al_elegir(app);
     pedir_previa(app);
 }
 
@@ -746,6 +787,7 @@ fn elegir(app: &App, i: i32, ampliar: bool) {
         None => {
             con(|s| s.ancla = Some(i));
             f.marcar_solo(Some(i));
+            elegir::copiar_nombre(app, i);
         }
     }
     eleccion_cambiada(app);
@@ -793,6 +835,7 @@ fn pulsar(app: &App, i: i32, derecho: bool, control: bool, mayus: bool) {
     }
     con(|s| s.ancla = Some(i));
     f.marcar_solo(Some(i));
+    if !derecho { elegir::copiar_nombre(app, i); }
     eleccion_cambiada(app);
 }
 
@@ -838,6 +881,7 @@ fn elegir_ruta(app: &App, r: &Path) {
 
 /// Carpeta, imagen, o lo que sea con su programa.
 fn abrir(app: &App, i: usize) {
+    if elegir::abrir(app, i) { return; }
     let Some(p) = entrada(i as i32) else { return };
     if p.clase == 0 {
         entrar(app, p.ruta);
@@ -851,7 +895,7 @@ fn abrir(app: &App, i: usize) {
 fn entrada(i: i32) -> Option<Pedido> {
     let f = filas();
     let i = usize::try_from(i).ok()?;
-    f.con_entrada(i, |e| Pedido { ruta: f.carpeta.join(&*e.nombre), fecha: e.fecha, tam: e.tam.get(), clase: carpeta::clase(e.corto(), e.dir).0, caja: (0, 0) })
+    f.con_entrada(i, |e| Pedido { ruta: f.carpeta.join(&*e.nombre), nombre: visible(e.corto()), fecha: e.fecha, tam: e.tam.get(), clase: carpeta::clase(e.corto(), e.dir).0, caja: (0, 0) })
 }
 
 // ---------- Que ocupa mas ----------
@@ -923,6 +967,7 @@ fn medir(app: &App) {
 }
 
 fn alternar_pesos(app: &App) {
+    if app.get_equipo() { return; }
     dejar_de_medir();
     let venia = dejar_mirada(app);
     let como = if venia { Llegada::default() } else { como_esta(app, Llegada::default()) };
@@ -931,7 +976,7 @@ fn alternar_pesos(app: &App) {
         Some(o) => {
             s.orden = o;
             s.medidas = HashMap::new();
-            s.todo.borrow().iter().filter(|e| e.dir).for_each(|e| { e.tam.set(0); e.medida.set(false); });
+            s.todo.borrow().iter().filter(|e| e.dir && e.de.is_none()).for_each(|e| { e.tam.set(0); e.medida.set(false); });
         }
         None => s.pesos = Some(std::mem::replace(&mut s.orden, Orden { columna: 3, baja: true })),
     });
@@ -942,7 +987,7 @@ fn alternar_pesos(app: &App) {
 // ---------- Lo mas grande y lo repetido de todo lo de dentro ----------
 
 fn mirar(app: &App, que: Mirada) {
-    if con(|s| s.error.is_some() || s.leida != s.pestanas[s.activa].ruta) { return; }
+    if con(|s| s.error.is_some() || s.leida != s.pestanas[s.activa].ruta || sistema::especial(&s.leida)) { return; }
     dejar_de_medir();
     sin_filtro(app);
     let turno = BUSCA.load(Relaxed);
@@ -950,8 +995,10 @@ fn mirar(app: &App, que: Mirada) {
         (s.mirada, s.mirados, s.cortado) = (Some(que), (0, None), false);
         s.orden_hallados = Orden { columna: match que { Mirada::Grandes => 3, Mirada::Recientes => 1, _ => -1 }, baja: true };
         s.hallados = Some(Lista::default());
+        s.recientes = que == Mirada::Recientes && s.leida == sistema::inicio();
         s.leida.clone()
     });
+    pintar(app);
     app.set_buscando(true);
     mostrar(app, Llegada { sentido: Some(0), ..Default::default() });
     let debil = app.as_weak();
@@ -1049,6 +1096,7 @@ fn dejar_mirada(app: &App) -> bool {
     if habia {
         sin_filtro(app);
         con(|s| s.hallados = None);
+        pintar(app);
     }
     habia
 }
@@ -1253,9 +1301,9 @@ fn pedir_previa(app: &App) {
                 if PREVIA.load(Relaxed) != turno {
                     return;
                 }
-                app.set_v_nombre(nombre_de(&p.ruta).into());
+                app.set_v_nombre(p.nombre.as_str().into());
                 let cuando = fecha(p.fecha);
-                app.set_v_datos(if cuando.is_empty() { v.datos } else { format!("{}\nModificado {cuando}", v.datos) }.into());
+                app.set_v_datos(if cuando.is_empty() { v.datos } else { format!("{}\n{} {cuando}", v.datos, if app.get_papelera() { "Eliminado" } else { "Modificado" }) }.into());
                 app.set_v_texto(v.texto.into());
                 app.set_v_clase(p.clase);
                 app.set_v_hay_imagen(v.imagen.is_some());
@@ -1310,6 +1358,11 @@ fn ruta_escrita(t: &str, actual: &Path) -> Option<PathBuf> {
     if t.is_empty() {
         return None;
     }
+    for r in [sistema::EQUIPO, papelera::PAPELERA] {
+        if t.to_lowercase() == r.to_lowercase() && !actual.join(t).exists() { return Some(r.into()); }
+    }
+    let casa = sistema::inicio();
+    let actual = if sistema::especial(actual) { casa.as_path() } else { actual };
     let casa = t.strip_prefix('~').filter(|r| r.is_empty() || r.starts_with(['/', '\\']));
     if let Some(r) = casa {
         return Some(limpia(&sistema::inicio().join(r.trim_start_matches(['/', '\\']))));
@@ -1471,6 +1524,7 @@ fn abrir_de_fuera(app: &App, ruta: PathBuf, elegir: &[OsString]) {
 }
 
 fn cerrar(app: &App) {
+    if elegir::eligiendo() { return elegir::responder(app, elegir::Respuesta::Nada); }
     guardar_ajustes(app);
     let _ = app.hide();
 }
@@ -1495,11 +1549,11 @@ fn pintar_lugares(app: &App) {
         s.sitios.retain(|l| l.clase != Clase::Fijado);
         let i = s.sitios.iter().position(|l| l.clase != Clase::Carpeta).unwrap_or(s.sitios.len());
         let fijados: Vec<Sitio> = s.ajustes.fijados.iter()
-            .map(|r| Sitio { nombre: nombre_de(r), ruta: r.clone(), detalle: String::new(), clase: Clase::Fijado, uso: 0.0, icono: 23 }).collect();
+            .map(|r| Sitio { nombre: nombre_de(r), ruta: r.clone(), detalle: String::new(), clase: Clase::Fijado, uso: 0.0, espacio: (0, 0), icono: 23 }).collect();
         s.sitios.splice(i..i, fijados);
         let (mut y, mut rotulos, mut antes) = (4.0, vec![], Clase::Carpeta);
         let lugares = s.sitios.iter().map(|l| {
-            let suelta = matches!(l.clase, Clase::Papelera | Clase::Recientes);
+            let suelta = matches!(l.clase, Clase::Papelera | Clase::Recientes | Clase::Equipo);
             if l.clase != antes && !suelta {
                 y += 10.0;
                 rotulos.push(Rotulo { texto: if l.clase == Clase::Fijado { "Fijadas" } else { "Discos" }.into(), y });
@@ -1516,6 +1570,7 @@ fn pintar_lugares(app: &App) {
                     Clase::Fijado => Color::from_argb_u8(0, 0, 0, 0),
                     Clase::Papelera => Color::from_rgb_u8(0x7f, 0x8a, 0xa3),
                     Clase::Recientes => Color::from_rgb_u8(0xe3, 0x9a, 0x3b),
+                    Clase::Equipo => Color::from_rgb_u8(0x4a, 0x90, 0xf5),
                     _ => Color::from_argb_encoded(0xff00_0000 | COLORES[(l.icono - 13).clamp(0, 9) as usize]),
                 },
                 y,
@@ -1525,8 +1580,15 @@ fn pintar_lugares(app: &App) {
         }).collect();
         igualar(&s.m_lugares, lugares);
         igualar(&s.m_rotulos, rotulos);
+        igualar(&s.m_discos, s.sitios.iter().enumerate().filter(|(_, l)| l.clase == Clase::Disco).map(|(i, l)| Disco {
+            nombre: l.nombre.as_str().into(),
+            libre: if l.espacio.1 > 0 { format!("{} libres", tamano(l.espacio.0)) } else { "Sin datos del espacio".into() }.into(),
+            total: if l.espacio.1 > 0 { format!("de {}", tamano(l.espacio.1)) } else { String::new() }.into(),
+            uso: l.uso, icono: l.icono, lugar: i as i32,
+        }).collect());
     });
     pintar(app);
+    if app.get_equipo() { poner_estado(app); }
 }
 
 /// Cada dos segundos mira si la carpeta o los discos cambiaron desde fuera.
@@ -1560,6 +1622,8 @@ fn vigia(debil: Weak<App>) {
 // ---------- Ajustes ----------
 
 fn guardar_ajustes(app: &App) {
+    // Elegir algo para otra app no cambia como se deja la de siempre.
+    if elegir::eligiendo() { return; }
     let a = con(|s| {
         s.espera_guardar.stop();
         if s.recordar { (s.ajustes.pestanas, s.ajustes.activa) = (s.pestanas.iter().map(|p| p.ruta.clone()).collect(), s.activa); }
@@ -1669,6 +1733,8 @@ fn construir(ruta: PathBuf, a: Ajustes) -> Result<App, slint::PlatformError> {
     app.set_migas(ModelRc::from(m_migas.clone()));
     app.set_lugares(ModelRc::from(m_lugares.clone()));
     app.set_rotulos(ModelRc::from(m_rotulos.clone()));
+    let m_discos = Rc::<VecModel<Disco>>::default();
+    app.set_discos(ModelRc::from(m_discos.clone()));
     app.set_ver_vista(a.panel);
     app.set_ver_lateral(a.lateral);
     poner_anchos(&app, a.anchos);
@@ -1699,6 +1765,7 @@ fn construir(ruta: PathBuf, a: Ajustes) -> Result<App, slint::PlatformError> {
         ajustes: a,
         general: None,
         propuestas: Default::default(),
+        encargo: None,
         descargas: None,
         pendiente: None,
         hondo: false,
@@ -1719,6 +1786,8 @@ fn construir(ruta: PathBuf, a: Ajustes) -> Result<App, slint::PlatformError> {
         m_migas,
         m_lugares,
         m_rotulos,
+        m_discos,
+        recientes: false,
     }));
 
     poner_columnas(&app);
@@ -1766,14 +1835,17 @@ fn construir(ruta: PathBuf, a: Ajustes) -> Result<App, slint::PlatformError> {
     });
     let d = app.as_weak();
     app.window().on_close_requested(move || {
-        if let Some(app) = d.upgrade() { guardar_ajustes(&app); }
+        if let Some(app) = d.upgrade() {
+            if elegir::eligiendo() { elegir::responder(&app, elegir::Respuesta::Nada); }
+            guardar_ajustes(&app);
+        }
         slint::CloseRequestResponse::HideWindow
     });
 
     app.on_ir(enlazar(&app, |app, t: SharedString| ir_a_escrita(app, t.into())));
     let ir_lugar = enlazar(&app, |app, (i, aparte): (i32, bool)| {
         let Some((r, clase)) = con(|s| s.sitios.get(i as usize).map(|l| (l.ruta.clone(), l.clase))) else { return };
-        if clase == sistema::Clase::Papelera { sistema::ver_papelera(); }
+        if clase == sistema::Clase::Papelera && elegir::eligiendo() { acciones::avisar(app, "De la papelera no se puede elegir: antes hay que restaurarlo"); }
         else if clase == sistema::Clase::Recientes { acciones::recientes(app); }
         else if aparte { nueva_pestana(app, Some(r), true); } else { entrar(app, r); }
     });
@@ -1788,11 +1860,13 @@ fn construir(ruta: PathBuf, a: Ajustes) -> Result<App, slint::PlatformError> {
     al!(app, on_atras, |app, ()| historial(app, true));
     al!(app, on_adelante, |app, ()| historial(app, false));
     al!(app, on_subir, |app, ()| {
-        if let Some(r) = con(|s| s.pestanas[s.activa].ruta.parent().map(Path::to_path_buf)) { salir_a(app, r); }
+        // Por encima de un disco estan todos los discos.
+        let r = con(|s| s.pestanas[s.activa].ruta.clone());
+        if !sistema::es_equipo(&r) { salir_a(app, r.parent().filter(|p| !p.as_os_str().is_empty()).map_or_else(|| sistema::EQUIPO.into(), Path::to_path_buf)); }
     });
     al!(app, on_recargar, |app, ()| recargar(app));
     app.on_abrir(enlazar(&app, |app, i: i32| acciones::abrir_elegidas(app, i)));
-    app.on_abrir_aparte(enlazar(&app, |app, i: i32| if let Some(p) = entrada(i).filter(|p| p.clase == 0) { nueva_pestana(app, Some(p.ruta), true); }));
+    app.on_abrir_aparte(enlazar(&app, |app, i: i32| if let Some(p) = entrada(i).filter(|p| p.clase == 0 && !app.get_papelera()) { nueva_pestana(app, Some(p.ruta), true); }));
     app.on_ordenar(enlazar(&app, |app, c: i32| {
         // Fechas y tamanos empiezan por lo mas nuevo o lo mas grande.
         con(|s| {
@@ -1871,6 +1945,7 @@ fn construir(ruta: PathBuf, a: Ajustes) -> Result<App, slint::PlatformError> {
     app.on_mover_pestana(move |de, a| f((de, a)));
     app.on_es_texto(|t| t.chars().next().is_some_and(|c| !c.is_control() && !('\u{E000}'..='\u{F8FF}').contains(&c)));
     acciones::conectar(&app);
+    elegir::conectar(&app);
     foto::conectar(&app);
 
     pintar_lugares(&app);
@@ -1898,6 +1973,9 @@ fn main() -> Result<(), slint::PlatformError> {
         if a.nth(1).as_deref() == Some("--ayudante") {
             std::process::exit(ayudante::principal(&a.next().unwrap_or_default()));
         }
+        if std::env::args().nth(1).as_deref() == Some("--portero") {
+            std::process::exit(portero::principal());
+        }
     }
     let mut args = std::env::args_os().skip(1).peekable();
     // Windows pide ver una carpeta, porque esta es la app de siempre.
@@ -1908,6 +1986,14 @@ fn main() -> Result<(), slint::PlatformError> {
     } else { None };
     #[cfg(not(windows))]
     let pedida: Option<PathBuf> = None;
+    // Otra app espera que se le elija un archivo.
+    #[cfg(windows)]
+    let encargo = if args.next_if(|a| a == "--elegir").is_some() {
+        let Some(e) = args.next().and_then(|a| portero::encargo(a.to_str()?)) else { return Ok(()) };
+        Some(e)
+    } else { None };
+    #[cfg(windows)]
+    let pedida = pedida.or_else(|| encargo.as_ref().map(|e| e.2.clone()));
     // Se acaba de instalar, y esta sigue donde estaba la otra.
     let relevo = args.next_if(|a| a == "--relevo").is_some();
     let actualizada = args.next_if(|a| a == "--actualizada").is_some();
@@ -1917,9 +2003,12 @@ fn main() -> Result<(), slint::PlatformError> {
     let mut ajustes = Ajustes::leer();
     ajustes.pestanas_que_estan();
     // Si se pide una carpeta, se abre solo esa y las pestanas guardadas no se tocan.
-    let pedida = pedida.or_else(|| args.next().map(PathBuf::from)).filter(|p| p.is_dir()).and_then(|p| std::path::absolute(p).ok()).map(|p| limpia(&p));
+    let pedida = pedida.or_else(|| args.next().map(PathBuf::from)).filter(|p| sistema::especial(p) || p.is_dir())
+        .and_then(|p| if sistema::especial(&p) { Some(p) } else { std::path::absolute(p).ok() }).map(|p| limpia(&p));
     let recordar = pedida.is_none();
     let ruta = pedida.or_else(|| ajustes.pestanas.get(ajustes.activa).cloned()).unwrap_or_else(sistema::inicio);
+    #[cfg(windows)]
+    if encargo.is_some() { ajustes.pestanas.clear(); }
     let app = construir(ruta, ajustes)?;
     con(|s| s.recordar = recordar);
     let debil = app.as_weak();
@@ -1935,12 +2024,17 @@ fn main() -> Result<(), slint::PlatformError> {
     #[cfg(windows)]
     let _enganche = acciones::esperar_ventana(&app);
     #[cfg(windows)]
-    {
+    if let Some((d, e, _)) = encargo {
+        elegir::poner(&app, e);
+        portero::colocar(&app, &d);
+        let a = app.as_weak();
+        Timer::single_shot(Duration::ZERO, move || if let Some(app) = a.upgrade() { portero::empezar(&app, d); });
+    } else {
         acciones::escuchar(&app);
         std::thread::spawn(siempre::revisar);
     }
     #[cfg(windows)]
-    acciones::vigilar_versiones(&app);
+    if !elegir::eligiendo() { acciones::vigilar_versiones(&app); }
     if relevo || actualizada {
         let d = app.as_weak();
         let t = if relevo { acciones::YA_SIEMPRE.to_owned() } else { format!("Actualizado: ya tienes la {}", env!("CARGO_PKG_VERSION")) };

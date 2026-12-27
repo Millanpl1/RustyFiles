@@ -32,7 +32,7 @@ const TRAZOS: [&str; 23] = [
 ];
 
 /// Mandos nuevos, detras de las clases de archivo. Mismo orden que `Iconos` en ui/tema.slint.
-const MANDOS: [&str; 38] = [
+const MANDOS: [&str; 39] = [
     r#"<path d="M5 10h10"/>"#,
     r#"<rect x="5.2" y="5.2" width="9.6" height="9.6" rx="1.8"/>"#,
     r#"<rect x="4.4" y="7.2" width="8.4" height="8.4" rx="1.6"/><path d="M7.4 4.6h6.200c1 0 1.800.8 1.800 1.800v6.200"/>"#,
@@ -73,6 +73,8 @@ const MANDOS: [&str; 38] = [
     r#"<path d="M10 2.800c1.800 1.400 3.700 2 6 2.100 0 5.700-1.800 9.700-6 12.300-4.200-2.600-6-6.600-6-12.300 2.300-.1 4.200-.7 6-2.100Z"/>"#,
     r#"<path d="M3.400 4.400h13.200l-5.100 6.100v5.100l-3-1.700v-3.400Z"/>"#,
     r#"<path d="M6 8.200l4 4 4-4"/>"#,
+    // 70: este equipo
+    r#"<rect x="4.2" y="4" width="11.600" height="8.800" rx="1.500"/><path d="M2.600 15.800h14.800"/>"#,
 ];
 
 /// Los pasos de «Recargar» dando la vuelta: girar un dibujo en cada fotograma costaria mas.
@@ -129,7 +131,7 @@ mod pruebas {
     fn todos_se_dibujan() {
         for escala in [1.0, 1.25, 1.5, 2.0, 3.0] {
             let v = super::todos(escala);
-            assert_eq!(v.len(), 23 + 9 + 38 + super::VUELTAS);
+            assert_eq!(v.len(), 23 + 9 + 39 + super::VUELTAS);
             for (i, img) in v.iter().enumerate() {
                 let b = img.to_rgba8().unwrap_or_else(|| panic!("icono {i}"));
                 assert_eq!(b.width(), (20.0 * escala).round() as u32);

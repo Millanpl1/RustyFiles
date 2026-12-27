@@ -8,6 +8,8 @@ pub enum Clase {
     Papelera,
     /// Lo ultimo que cambio.
     Recientes,
+    /// Todos los discos juntos.
+    Equipo,
     /// La puso el usuario.
     Fijado,
     Disco,
@@ -19,8 +21,22 @@ pub struct Sitio {
     pub detalle: String,
     pub clase: Clase,
     pub uso: f32,
+    /// Lo que queda libre y lo que cabe, si se sabe.
+    pub espacio: (u64, u64),
     /// Posicion en `Iconos` (ui/tema.slint).
     pub icono: i32,
+}
+
+/// La pagina con todos los discos. No es una carpeta: Windows tampoco tiene una con ese nombre.
+pub const EQUIPO: &str = "Este equipo";
+
+pub fn es_equipo(r: &std::path::Path) -> bool {
+    r.as_os_str() == EQUIPO
+}
+
+/// Las paginas que no son una carpeta del disco.
+pub fn especial(r: &std::path::Path) -> bool {
+    es_equipo(r) || crate::papelera::es(r)
 }
 
 #[cfg(windows)]
@@ -141,11 +157,12 @@ mod imp {
             ("Vídeos", &FOLDERID_Videos),
         ].into_iter().enumerate() {
             if let Some(ruta) = carpeta(id) {
-                v.push(Sitio { nombre: nombre.into(), ruta, detalle: String::new(), clase: Clase::Carpeta, uso: 0.0, icono: 13 + i as i32 });
+                v.push(Sitio { nombre: nombre.into(), ruta, detalle: String::new(), clase: Clase::Carpeta, uso: 0.0, espacio: (0, 0), icono: 13 + i as i32 });
             }
         }
-        v.push(Sitio { nombre: "Recientes".into(), ruta: PathBuf::new(), detalle: String::new(), clase: Clase::Recientes, uso: 0.0, icono: 65 });
-        v.push(Sitio { nombre: "Papelera".into(), ruta: PathBuf::new(), detalle: String::new(), clase: Clase::Papelera, uso: 0.0, icono: 43 });
+        v.push(Sitio { nombre: "Recientes".into(), ruta: PathBuf::new(), detalle: String::new(), clase: Clase::Recientes, uso: 0.0, espacio: (0, 0), icono: 65 });
+        v.push(Sitio { nombre: "Papelera".into(), ruta: crate::papelera::PAPELERA.into(), detalle: String::new(), clase: Clase::Papelera, uso: 0.0, espacio: (0, 0), icono: 43 });
+        v.push(Sitio { nombre: super::EQUIPO.into(), ruta: super::EQUIPO.into(), detalle: String::new(), clase: Clase::Equipo, uso: 0.0, espacio: (0, 0), icono: 70 });
         let bits = discos();
         for i in 0..26u8 {
             if bits & (1 << i) == 0 {
@@ -156,7 +173,7 @@ mod imp {
             let w = ancho(ruta.as_os_str());
             // 2 extraible, 3 fijo, 4 de red, 5 CD
             let clase = unsafe { GetDriveTypeW(w.as_ptr()) };
-            let (mut nombre, mut detalle, mut uso) = (String::new(), String::new(), 0.0);
+            let (mut nombre, mut detalle, mut uso, mut espacio) = (String::new(), String::new(), 0.0, (0, 0));
             // Preguntar por el espacio de una unidad de red caida bloquearia el arranque.
             if clase == 3 || clase == 2 {
                 let mut etiqueta = [0u16; 64];
@@ -170,13 +187,14 @@ mod imp {
                     if GetDiskFreeSpaceExW(w.as_ptr(), &mut libre, &mut total, std::ptr::null_mut()) != 0 && total > 0 {
                         detalle = format!("{} libres de {}", crate::tamano(libre), crate::tamano(total));
                         uso = 1.0 - libre as f32 / total as f32;
+                        espacio = (libre, total);
                     }
                 }
             }
             if nombre.is_empty() {
                 nombre = match clase { 2 => "Extraíble", 4 => "Red", 5 => "CD", _ => "Disco" }.into();
             }
-            v.push(Sitio { nombre: format!("{nombre} ({letra}:)"), ruta, detalle, clase: Clase::Disco, uso, icono: match clase { 2 => 21, 4 => 22, _ => 20 } });
+            v.push(Sitio { nombre: format!("{nombre} ({letra}:)"), ruta, detalle, clase: Clase::Disco, uso, espacio, icono: match clase { 2 => 21, 4 => 22, _ => 20 } });
         }
         v
     }
@@ -224,10 +242,6 @@ mod imp {
         let mut a = vec![x.as_ref(), y.as_ref(), carpeta.as_os_str()];
         a.extend(rutas.iter().map(|r| r.as_os_str()));
         ayudante::esperar("menu", &a);
-    }
-
-    pub fn ver_papelera() {
-        let _ = std::process::Command::new("explorer.exe").arg("shell:RecycleBinFolder").spawn();
     }
 
     pub fn vaciar_papelera() {
@@ -414,7 +428,7 @@ mod imp {
     }
 
     pub fn sitios() -> Vec<Sitio> {
-        let s = |nombre: &str, ruta: PathBuf, clase, icono| Sitio { nombre: nombre.into(), ruta, detalle: String::new(), clase, uso: 0.0, icono };
+        let s = |nombre: &str, ruta: PathBuf, clase, icono| Sitio { nombre: nombre.into(), ruta, detalle: String::new(), clase, uso: 0.0, espacio: (0, 0), icono };
         let mut v = vec![s("Inicio", inicio(), Clase::Carpeta, 13)];
         // Para probar en Linux la barra lateral con carpetas y discos, como en Windows.
         for (i, n) in ["Escritorio", "Descargas", "Documentos", "Imágenes", "Música", "Vídeos"].into_iter().enumerate() {
@@ -424,8 +438,15 @@ mod imp {
         }
         let varias = v.len() > 1;
         v.push(s("Recientes", PathBuf::new(), Clase::Recientes, 65));
-        v.push(s("Papelera", PathBuf::new(), Clase::Papelera, 43));
-        v.push(Sitio { detalle: if varias { "128 GB libres de 476 GB".into() } else { String::new() }, uso: if varias { 0.73 } else { 0.0 }, ..s("Sistema (/)", "/".into(), Clase::Disco, 20) });
+        v.push(s("Papelera", crate::papelera::PAPELERA.into(), Clase::Papelera, 43));
+        v.push(s(super::EQUIPO, super::EQUIPO.into(), Clase::Equipo, 70));
+        const GB: u64 = 1 << 30;
+        v.push(Sitio { detalle: if varias { "128 GB libres de 476 GB".into() } else { String::new() }, uso: if varias { 0.73 } else { 0.0 }, espacio: if varias { (128 * GB, 476 * GB) } else { (0, 0) }, ..s("Sistema (/)", "/".into(), Clase::Disco, 20) });
+        if varias {
+            v.push(Sitio { detalle: "925 GB libres de 1,8 TB".into(), uso: 0.5, espacio: (925 * GB, 1863 * GB), ..s("Nuevo vol (/usr)", "/usr".into(), Clase::Disco, 20) });
+            v.push(Sitio { detalle: "41 GB libres de 466 GB".into(), uso: 0.91, espacio: (41 * GB, 466 * GB), ..s("NVME (/opt)", "/opt".into(), Clase::Disco, 20) });
+            v.push(s("Red (/mnt)", "/mnt".into(), Clase::Disco, 22));
+        }
         v
     }
 
@@ -448,8 +469,6 @@ mod imp {
         std::os::unix::fs::symlink(de, en).is_ok()
     }
     pub fn menu(_: i32, _: i32, _: &Path, _: &[PathBuf]) {}
-    pub fn ver_papelera() {}
-    pub fn vaciar_papelera() {}
     pub fn en_windows(_: &Path) {}
     pub fn terminal(_: &Path) -> bool {
         true

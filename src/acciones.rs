@@ -30,6 +30,19 @@ pub enum Para {
 #[derive(Clone, Copy, PartialEq)]
 enum Boton {
     Deshacer,
+    /// Lo elegido en la papelera, a su sitio.
+    Restaurar,
+}
+
+/// Lo que se hara si se dice que si.
+#[derive(Default)]
+enum Pendiente {
+    #[default]
+    Nada,
+    Borrar(Vec<PathBuf>),
+    /// Cosas de la papelera.
+    Tirar(Vec<PathBuf>),
+    Vaciar,
 }
 
 /// Sobre que se abrio el menu.
@@ -66,7 +79,7 @@ pub struct Estado {
     sobre: Sobre,
     menu_en: (f32, f32),
     /// Rutas que se borrarian del todo si se dice que si.
-    por_borrar: Vec<PathBuf>,
+    por_confirmar: Pendiente,
     renombrando: Vec<PathBuf>,
     en_marcha: Vec<Tarea>,
     cuenta: u32,
@@ -119,7 +132,7 @@ const AYUDA: i32 = 37;
 #[cfg(windows)]
 const SIEMPRE: i32 = 38;
 
-const RECIENTES: i32 = 39;
+pub const RECIENTES: i32 = 39;
 const REHACER: i32 = 40;
 const INVERTIR: i32 = 41;
 const VENTANA: i32 = 42;
@@ -150,6 +163,10 @@ const COPIAR_NOMBRE: i32 = 68;
 const VER_MAS: i32 = 69;
 const PANEL: i32 = 70;
 const MIRAR_VERSION: i32 = 71;
+#[cfg(windows)]
+const DIALOGOS: i32 = 72;
+const RESTAURAR: i32 = 73;
+const RESTAURAR_TODO: i32 = 74;
 /// Uno por cada `FILTROS`.
 const FILTRO: i32 = 200;
 /// Uno por cada carpeta de un menu de carpetas.
@@ -172,7 +189,7 @@ pub fn avisar(app: &App, t: &str) {
 
 fn avisar_con(app: &App, t: &str, b: Option<Boton>) {
     con(|s| s.acciones.boton = b);
-    app.set_brindis_boton(match b { Some(Boton::Deshacer) => "Deshacer", None => "" }.into());
+    app.set_brindis_boton(match b { Some(Boton::Deshacer) => "Deshacer", Some(Boton::Restaurar) => "Restaurar", None => "" }.into());
     app.invoke_avisar(t.into());
 }
 
@@ -190,7 +207,7 @@ fn aqui() -> PathBuf {
 
 /// Se esta viendo una carpeta de verdad, ya leida.
 fn hay_carpeta() -> bool {
-    con(|s| s.error.is_none() && s.leida == s.pestanas[s.activa].ruta && !s.leida.as_os_str().is_empty())
+    con(|s| s.error.is_none() && s.leida == s.pestanas[s.activa].ruta && !s.leida.as_os_str().is_empty() && !sistema::especial(&s.leida))
 }
 
 fn elegidas() -> Vec<PathBuf> {
@@ -364,8 +381,134 @@ fn preguntar_borrar(app: &App, rutas: Vec<PathBuf>) {
     app.set_pregunta(format!("¿Eliminar {} para siempre?", cuales(&rutas)).into());
     app.set_pregunta_detalle("No pasa por la papelera: no se puede recuperar.".into());
     app.set_pregunta_si("Eliminar".into());
-    con(|s| s.acciones.por_borrar = rutas);
+    con(|s| s.acciones.por_confirmar = Pendiente::Borrar(rutas));
     app.invoke_preguntar();
+}
+
+// ---------- La papelera ----------
+
+/// «foto.png» o «3 elementos», con el nombre que tenian antes de borrarlos.
+fn cuales_eran(rutas: &[PathBuf]) -> String {
+    cuales(&eran(rutas))
+}
+
+/// De donde era cada cosa de la papelera que se ve.
+fn eran(rutas: &[PathBuf]) -> Vec<PathBuf> {
+    let f = filas();
+    rutas.iter().filter_map(|r| f.con_entrada(f.buscar(r)?, |e| e.de.as_deref().cloned())?).collect()
+}
+
+fn toda_la_papelera() -> Vec<PathBuf> {
+    con(|s| if papelera::es(&s.leida) { s.todo.borrow().iter().map(|e| PathBuf::from(&*e.nombre)).collect() } else { vec![] })
+}
+
+fn devolver(app: &App, rutas: Vec<PathBuf>) {
+    if rutas.is_empty() { return; }
+    let (n, total) = (cuales_eran(&rutas), rutas.len());
+    aparte(app, format!("Restaurando {n}…"), move || papelera::devolver(&rutas), move |app, (quedan, otras, mal)| {
+        con(|s| s.medidas.clear());
+        let uno = total == 1;
+        match mal {
+            Some(e) if quedan.is_empty() => avisar(app, &format!("No se pudo restaurar: {}", explicar_cambio(&e))),
+            Some(e) => avisar(app, &format!("{} de {total} no se pudieron restaurar: {}", total - quedan.len(), explicar_cambio(&e))),
+            None if uno && otras > 0 => avisar(app, &format!("Allí ya había uno con ese nombre: queda como «{}»", nombre_de(&quedan[0]))),
+            None if otras > 0 => avisar(app, &format!("{n} en su sitio, {otras} con otro nombre porque ya había uno igual")),
+            None => avisar_con(app, &format!("{n} de vuelta en su sitio"), Some(Boton::Deshacer)),
+        }
+        // Deshacerlo es volver a tirarlo.
+        if !quedan.is_empty() { apuntar_vuelta(Vuelta::Quitar(quedan)); }
+        refrescar(app, &[], false);
+    });
+}
+
+fn preguntar_tirar(app: &App, rutas: Vec<PathBuf>) {
+    if rutas.is_empty() { return; }
+    app.set_pregunta(format!("¿Eliminar {} para siempre?", cuales_eran(&rutas)).into());
+    app.set_pregunta_detalle("Sale de la papelera y ya no se puede recuperar.".into());
+    app.set_pregunta_si("Eliminar".into());
+    con(|s| s.acciones.por_confirmar = Pendiente::Tirar(rutas));
+    app.invoke_preguntar();
+}
+
+fn tirar(app: &App, rutas: Vec<PathBuf>) {
+    let (n, total) = (cuales_eran(&rutas), rutas.len());
+    aparte(app, format!("Eliminando {n}…"), move || papelera::tirar(&rutas), move |app, (hechas, mal)| {
+        match mal {
+            Some(e) => avisar(app, &format!("{} de {total} no se pudieron eliminar: {}", total - hechas, explicar_cambio(&e))),
+            None => avisar(app, &format!("{n} {} para siempre", if total == 1 { "eliminado" } else { "eliminados" })),
+        }
+        refrescar(app, &[], false);
+    });
+}
+
+fn preguntar_vaciar(app: &App) {
+    let v = toda_la_papelera();
+    if app.get_papelera() && v.is_empty() { return avisar(app, "La papelera ya está vacía"); }
+    app.set_pregunta("¿Vaciar la papelera?".into());
+    app.set_pregunta_detalle(match v.len() {
+        0 => "Se borra todo lo que hay en ella, en todos los discos, y no se puede recuperar.".into(),
+        1 => "Se borra lo único que hay y no se puede recuperar.".into(),
+        n => format!("Se borran los {n} elementos que hay, en todos los discos, y no se pueden recuperar.").into(),
+    });
+    app.set_pregunta_si("Vaciar".into());
+    con(|s| s.acciones.por_confirmar = Pendiente::Vaciar);
+    app.invoke_preguntar();
+}
+
+fn vaciar(app: &App) {
+    aparte(app, "Vaciando la papelera…".into(), papelera::vaciar, |app, mal| {
+        match mal {
+            Some(e) => avisar(app, &format!("Algo no se pudo borrar: {}", explicar_cambio(&e))),
+            None => avisar(app, "Papelera vacía"),
+        }
+        if app.get_papelera() { refrescar(app, &[], false); }
+    });
+}
+
+/// Lo que esta en la papelera solo se puede mirar, devolver o borrar del todo. Dice si `id` sigue su camino de siempre.
+fn vale_en_papelera(app: &App, id: i32) -> bool {
+    let v = elegidas();
+    match id {
+        RESTAURAR => devolver(app, v),
+        BORRAR | BORRAR_YA => preguntar_tirar(app, v),
+        VER => if !v.is_empty() { app.set_ver_vista(!app.get_ver_vista()) },
+        COPIAR_NOMBRE | COPIAR_RUTA => {
+            let t: Vec<_> = eran(&v).iter().map(|r| if id == COPIAR_RUTA { r.to_string_lossy().into_owned() } else { nombre_de(r) }).collect();
+            if !t.is_empty() && sistema::copiar_texto(&t.join(if cfg!(windows) { "\r\n" } else { "\n" })) { avisar(app, "Copiado"); }
+        }
+        SU_CARPETA => if let Some(p) = eran(&v).first().and_then(|r| r.parent()) {
+            if p.is_dir() { entrar(app, p.to_path_buf()); } else { avisar(app, "Esa carpeta ya no existe. Si lo restauras, se vuelve a crear"); }
+        },
+        ABRIR | APARTE | VENTANA | ABRIR_CON | ABRIR_FUERA | ADMIN | COPIAR | CORTAR | DUPLICAR | RENOMBRAR | COMPRIMIR | EXTRAER | MAS_WINDOWS | PROPIEDADES | TERMINAL | EN_WINDOWS | FIJAR => {
+            if !v.is_empty() { avisar_con(app, if v.len() == 1 { "Está en la papelera: restáuralo para usarlo" } else { "Están en la papelera: restáuralos para usarlos" }, Some(Boton::Restaurar)); }
+        }
+        _ => return true,
+    }
+    false
+}
+
+fn menu_papelera(app: &App, x: f32, y: f32) {
+    let (v, hay) = (elegidas(), filas().row_count() > 0);
+    let vaciar = |o_: Opcion| Opcion { peligro: true, ..si(raya(o_), hay) };
+    let m = if v.is_empty() {
+        vec![
+            si(o(RESTAURAR_TODO, 52, "Restaurar todo", ""), hay),
+            si(o(TODO, 55, "Seleccionar todo", "Ctrl+A"), hay),
+            raya(o(VER_MAS, 6, "Ver", "›")),
+            o(RECARGAR, 56, "Recargar", "F5"),
+            vaciar(o(VACIAR, 43, "Vaciar la papelera…", "")),
+        ]
+    } else {
+        let mut m = vec![o(RESTAURAR, 52, "Restaurar", "")];
+        if v.len() == 1 {
+            m.push(o(SU_CARPETA, 23, "Ir a la carpeta donde estaba", ""));
+            m.push(o(VER, 9, "Vista previa", "Espacio"));
+        }
+        m.push(raya(o(COPIAR_RUTA, 48, "Copiar su ruta", "Ctrl+Mayús+C")));
+        m.push(vaciar(o(BORRAR, 43, "Eliminar para siempre…", "Supr")));
+        m
+    };
+    abrir_menu(app, if v.is_empty() { Sobre::Carpeta } else { Sobre::Eleccion }, m, x, y);
 }
 
 /// Deshace lo ultimo, o rehace lo ultimo deshecho. Lo creado y lo borrado van y vuelven de la papelera.
@@ -502,6 +645,7 @@ fn crear(app: &App, carpeta: bool) {
 // ---------- Nombres ----------
 
 pub fn empezar_renombre(app: &App) {
+    if app.get_papelera() { vale_en_papelera(app, RENOMBRAR); return; }
     let v = elegidas();
     let f = filas();
     let (Some(r), Some(&i)) = (v.first(), f.elegidas().first()) else { return };
@@ -617,8 +761,8 @@ fn soltados(app: &App, rutas: Vec<PathBuf>, sobre: (i32, i32, i32), copiar: Opti
         else if pestana >= 0 { con(|s| s.pestanas.get(pestana as usize).map(|p| p.ruta.clone())) }
         else if de_fuera && app.get_obj_lista() || copiar == Some(true) && app.get_obj_lista() { Some(aqui()) }
         else { None };
-    if a_la_papelera { return borrar(app, rutas, false); }
-    let Some(destino) = destino.filter(|d| !d.as_os_str().is_empty()) else { return };
+    if a_la_papelera || destino.as_deref().is_some_and(papelera::es) { return borrar(app, rutas, false); }
+    let Some(destino) = destino.filter(|d| d.is_absolute()) else { return };
     // Soltarla sobre si misma no es nada.
     let rutas: Vec<PathBuf> = rutas.into_iter().filter(|r| *r != destino).collect();
     let copiar = copiar.unwrap_or_else(|| rutas.first().is_some_and(|r| !archivos::misma_unidad(r, &destino)));
@@ -698,7 +842,9 @@ pub fn abrir_elegidas(app: &App, i: i32) {
     let f = filas();
     let v = f.elegidas();
     let Ok(i) = usize::try_from(i) else { return };
+    if app.get_papelera() { vale_en_papelera(app, ABRIR); return; }
     if v.len() < 2 || !v.contains(&i) { return abrir(app, i); }
+    if crate::elegir::eligiendo() { return crate::elegir::aceptar(app); }
     if v.len() > 15 { return avisar(app, "Son demasiadas para abrirlas a la vez"); }
     for p in v.into_iter().filter_map(|i| entrada(i as i32)) {
         if p.clase == 0 { nueva_pestana(app, Some(p.ruta), true); } else { abrir_fuera(app, p.ruta); }
@@ -735,6 +881,7 @@ fn abrir_menu(app: &App, sobre: Sobre, opciones: Vec<Opcion>, x: f32, y: f32) {
 }
 
 fn menu_lista(app: &App, x: f32, y: f32) {
+    if app.get_papelera() { return menu_papelera(app, x, y); }
     let (v, w) = (elegidas(), cfg!(windows));
     if v.is_empty() {
         if !hay_carpeta() { return; }
@@ -821,7 +968,7 @@ fn menu_destinos(app: &App, rutas: Vec<PathBuf>, copiar: bool) {
         let mut v: Vec<PathBuf> = vec![];
         let todos = s.acciones.destinos.iter().rev().chain(s.pestanas.iter().map(|p| &p.ruta)).chain(s.sitios.iter().map(|l| &l.ruta));
         for r in todos {
-            if !r.as_os_str().is_empty() && Some(r) != de.as_ref() && !v.contains(r) && !rutas.contains(r) { v.push(r.clone()); }
+            if r.is_absolute() && Some(r) != de.as_ref() && !v.contains(r) && !rutas.contains(r) { v.push(r.clone()); }
         }
         v.truncate(24);
         (v, s.acciones.menu_en)
@@ -981,7 +1128,10 @@ fn menu_mas(app: &App, x: f32, y: f32) {
     ];
     if cfg!(windows) { m.push(si(o(TERMINAL, 48, "Abrir una terminal aquí", ""), c)); }
     #[cfg(windows)]
-    m.push(raya(visto(o(SIEMPRE, 64, "Usar siempre esta app", ""), crate::siempre::activo())));
+    if !crate::elegir::eligiendo() {
+        m.push(raya(visto(o(SIEMPRE, 64, "Usar siempre esta app", ""), crate::siempre::activo())));
+        if crate::siempre::activo() { m.push(visto(o(DIALOGOS, 46, "Elegir aquí al abrir y guardar en otras apps", ""), crate::portero::activo())); }
+    }
     if crate::actualizar::base().is_some() { m.push(o(MIRAR_VERSION, 15, "Buscar actualizaciones", &format!("v{}", env!("CARGO_PKG_VERSION")))); }
     m.push(o(AYUDA, 63, "Atajos del teclado", "F1"));
     abrir_menu(app, Sobre::Carpeta, m, x, y);
@@ -991,7 +1141,7 @@ fn menu_lugar(app: &App, i: i32, x: f32, y: f32) {
     let Some((r, clase)) = con(|s| s.sitios.get(i as usize).map(|l| (l.ruta.clone(), l.clase))) else { return };
     let m = if clase == Clase::Papelera {
         vec![o(VER_PAPELERA, 43, "Abrir la papelera", ""), Opcion { peligro: true, ..raya(o(VACIAR, 43, "Vaciar la papelera…", "")) }]
-    } else if clase == Clase::Recientes {
+    } else if matches!(clase, Clase::Recientes | Clase::Equipo) {
         return;
     } else {
         let mut m = vec![
@@ -1033,6 +1183,7 @@ pub fn menu_foto(app: &App, r: PathBuf, x: f32, y: f32) {
 
 /// Lo que se elige en el menu o con un atajo.
 pub fn hacer(app: &App, id: i32, sobre: Sobre) {
+    if app.get_papelera() && matches!(sobre, Sobre::Eleccion) && !vale_en_papelera(app, id) { return; }
     let rutas = match &sobre {
         Sobre::Eleccion => elegidas(),
         Sobre::Carpeta => if hay_carpeta() { vec![aqui()] } else { vec![] },
@@ -1216,8 +1367,11 @@ pub fn hacer(app: &App, id: i32, sobre: Sobre) {
         AYUDA => app.invoke_ver_ayuda(),
         #[cfg(windows)]
         SIEMPRE => siempre(app),
-        VER_PAPELERA => sistema::ver_papelera(),
-        VACIAR => { std::thread::spawn(sistema::vaciar_papelera); }
+        #[cfg(windows)]
+        DIALOGOS => avisar(app, if crate::portero::alternar() { "Cuando otra app pida un archivo, saldrá esta ventana" } else { "Cuando otra app pida un archivo, saldrá la de Windows" }),
+        VER_PAPELERA => entrar(app, papelera::PAPELERA.into()),
+        VACIAR => preguntar_vaciar(app),
+        RESTAURAR_TODO => devolver(app, toda_la_papelera()),
         SU_CARPETA => if let Some((p, n)) = una.as_ref().and_then(|r| Some((r.parent()?, r.file_name()?))) {
             let l = Llegada::a(Some(n.to_owned()), 1);
             if p == aqui() {
@@ -1251,16 +1405,22 @@ pub fn conectar(app: &App) {
     app.on_menu_columnas(move |x, y| f((x, y)));
     let f = enlazar(app, |app, (x, y): (f32, f32)| menu_filtros(app, x, y));
     app.on_menu_filtros(move |x, y| f((x, y)));
-    al!(app, on_otra_ventana, |app, ()| if hay_carpeta() { otra_ventana(app, &aqui()) });
+    al!(app, on_otra_ventana, |app, ()| if hay_carpeta() { otra_ventana(app, &aqui()) } else if sistema::especial(&aqui()) { otra_ventana(app, &aqui()) });
     al!(app, on_empezar_renombre, |app, ()| empezar_renombre(app));
     app.on_renombrado(enlazar(app, |app, t: SharedString| renombrado(app, &t)));
     app.on_nuevo(enlazar(app, crear));
     al!(app, on_deshacer, |app, ()| volver(app, false));
     al!(app, on_rehacer, |app, ()| volver(app, true));
     app.on_cancelar(cancelar);
-    al!(app, on_confirmado, |app, ()| { let v = con(|s| std::mem::take(&mut s.acciones.por_borrar)); borrar(app, v, true) });
+    al!(app, on_confirmado, |app, ()| match con(|s| std::mem::take(&mut s.acciones.por_confirmar)) {
+        Pendiente::Nada => {}
+        Pendiente::Borrar(v) => borrar(app, v, true),
+        Pendiente::Tirar(v) => tirar(app, v),
+        Pendiente::Vaciar => vaciar(app),
+    });
     al!(app, on_boton_brindis, |app, ()| match con(|s| s.acciones.boton.take()) {
         Some(Boton::Deshacer) => volver(app, false),
+        Some(Boton::Restaurar) => if app.get_papelera() { devolver(app, elegidas()) },
         None => {}
     });
     let f = enlazar(app, |app, (a, b, c, control, mayus): (i32, i32, i32, bool, bool)| {

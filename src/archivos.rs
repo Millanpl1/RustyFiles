@@ -184,9 +184,9 @@ mod imp {
 
     pub fn papelera() -> PathBuf {
         #[cfg(test)]
-        return std::env::temp_dir().join(format!("explorador-papelera-{}", std::process::id()));
+        return std::env::temp_dir().join(format!("explorador-papelera-{}", std::process::id())).join("yo");
         #[cfg(not(test))]
-        crate::sistema::inicio().join(".local/share/Trash/files")
+        crate::sistema::inicio().join(".local/share/explorador/papelera/yo")
     }
 
     pub fn hacer(que: Que, pares: &[(PathBuf, PathBuf)]) -> Fin {
@@ -195,10 +195,7 @@ mod imp {
             match que {
                 Que::Copiar => copiar(de, &sin_choque(a)),
                 Que::Mover => mover(de, &sin_choque(a)),
-                Que::Borrar => {
-                    std::fs::create_dir_all(papelera())?;
-                    mover(de, &sin_choque(&papelera().join(de.file_name().unwrap_or_default())))
-                }
+                Que::Borrar => crate::papelera::echar(de, mover),
                 Que::BorrarYa => quitar(de),
             }
         };

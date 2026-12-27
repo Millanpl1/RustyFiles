@@ -6,6 +6,7 @@
 //! (github.com/files-community/Files, licencia MIT).
 
 use crate::ayudante::{self, Pidls, ancho};
+use crate::portero;
 use std::cell::RefCell;
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -29,7 +30,7 @@ const CLAVES: [(&str, bool); 3] = [
     (r"Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command", false),
 ];
 /// Aqui queda lo que habia antes, para poder devolverlo.
-const NUESTRA: &str = r"Software\Explorador";
+pub const NUESTRA: &str = r"Software\Explorador";
 /// Con esto vacio, Windows usa la orden escrita y no su propio componente.
 const DELEGADO: &str = "DelegateExecute";
 
@@ -41,7 +42,7 @@ fn bien(r: u32) -> io::Result<()> {
     if r == 0 { Ok(()) } else { Err(io::Error::from_raw_os_error(r as i32)) }
 }
 
-fn leer(clave: &str, nombre: &str) -> Option<String> {
+pub fn leer(clave: &str, nombre: &str) -> Option<String> {
     let (c, n) = (w(clave), w(nombre));
     let mut b = vec![0u16; 2048];
     let mut largo = (b.len() * 2) as u32;
@@ -49,14 +50,18 @@ fn leer(clave: &str, nombre: &str) -> Option<String> {
     (r == 0).then(|| String::from_utf16_lossy(&b[..(largo as usize / 2).saturating_sub(1)]))
 }
 
-fn escribir(clave: &str, nombre: &str, valor: &str) -> io::Result<()> {
+pub fn escribir(clave: &str, nombre: &str, valor: &str) -> io::Result<()> {
     let (c, n, v) = (w(clave), w(nombre), w(valor));
     let tipo = if valor.contains('%') && !valor.contains("%1") { REG_EXPAND_SZ } else { REG_SZ };
     bien(unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, c.as_ptr(), n.as_ptr(), tipo, v.as_ptr().cast(), (v.len() * 2) as u32) })
 }
 
-fn borrar(clave: &str, nombre: &str) {
+pub fn borrar(clave: &str, nombre: &str) {
     unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, w(clave).as_ptr(), w(nombre).as_ptr()); }
+}
+
+pub fn borrar_todo(clave: &str) {
+    unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, w(clave).as_ptr()); }
 }
 
 /// Quita la clave y las de encima que se hayan quedado sin nada. Nunca una que tenga algo.
@@ -119,6 +124,7 @@ pub fn poner() -> io::Result<Option<PathBuf>> {
     if r.is_err() { quitar(); }
     r?;
     ayudante::lanzar("acceso", &[destino.as_os_str()]);
+    portero::poner(&destino);
     Ok(otra.then_some(destino))
 }
 
@@ -140,6 +146,7 @@ fn anotar(exe: &Path) -> io::Result<()> {
 
 /// Todo como estaba. Si despues de nosotros se anoto otra app, lo suyo no se toca.
 pub fn quitar() {
+    portero::quitar();
     for (i, (clave, _)) in CLAVES.iter().enumerate() {
         let es = leer(clave, "").is_none_or(|o| nuestra(&o));
         for (j, nombre) in ["", DELEGADO].iter().enumerate() {
@@ -172,6 +179,7 @@ pub fn revisar() {
     if !misma(&yo, &destino) && (nueva || !destino.exists()) && instalar(&yo, &destino).is_ok() {
         let _ = escribir(NUESTRA, "version", env!("CARGO_PKG_VERSION"));
     }
+    if destino.exists() { portero::poner(&destino); }
 }
 
 // ---------- Cuando Windows pide abrir algo ----------
@@ -179,9 +187,11 @@ pub fn revisar() {
 #[derive(Debug, PartialEq)]
 enum Destino {
     Carpeta(PathBuf),
-    /// Win+E, «Este equipo»: la app no tiene una pagina asi, y el inicio lleva los discos a la izquierda.
+    /// Win+E.
     Inicio,
-    /// Papelera, panel de control y demas cosas que no son carpetas del disco.
+    /// Una pagina de la app: «Este equipo» o la papelera.
+    Pagina(&'static str),
+    /// El panel de control y demas cosas que no son carpetas del disco.
     DeWindows(OsString),
 }
 
@@ -191,8 +201,13 @@ fn destino(pedido: Option<OsString>) -> Destino {
     let letras: Vec<u16> = p.encode_wide().collect();
     let p = if letras.last() == Some(&34) { OsString::from_wide(&[&letras[..letras.len() - 1], &[92]].concat()) } else { p };
     let t = p.to_string_lossy().to_lowercase();
-    // Este equipo, Inicio y Acceso rapido.
-    if ["::{20d04fe0-3aea-1069-a2d8-08002b30309d}", "::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}", "::{679f85cb-0220-4080-b29b-5540cc05aab6}"].contains(&t.trim_start_matches("shell:")) {
+    match t.trim_start_matches("shell:") {
+        "::{20d04fe0-3aea-1069-a2d8-08002b30309d}" | "mycomputerfolder" => return Destino::Pagina(crate::sistema::EQUIPO),
+        "::{645ff040-5081-101b-9f08-00aa002f954e}" | "recyclebinfolder" => return Destino::Pagina(crate::papelera::PAPELERA),
+        _ => {}
+    }
+    // Inicio y Acceso rapido.
+    if ["::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}", "::{679f85cb-0220-4080-b29b-5540cc05aab6}"].contains(&t.trim_start_matches("shell:")) {
         return Destino::Inicio;
     }
     let r = PathBuf::from(&p);
@@ -227,6 +242,7 @@ pub fn atender(pedido: Option<OsString>) -> Option<PathBuf> {
     let (r, elegir) = match destino(pedido) {
         Destino::DeWindows(q) => { a_windows(&q); return None }
         Destino::Inicio => (crate::sistema::inicio(), false),
+        Destino::Pagina(p) => (p.into(), false),
         Destino::Carpeta(r) => (r, true),
     };
     unsafe {
@@ -591,10 +607,12 @@ mod pruebas {
         assert_eq!(d(t.to_str().unwrap()), Destino::Carpeta(t.clone()));
         assert_eq!(d("C:\""), Destino::Carpeta(r"C:\".into()));
         assert_eq!(d(r"C:\"), Destino::Carpeta(r"C:\".into()));
-        for i in ["", "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", "shell:::{F874310E-B6B7-47DC-BC84-B9E6B38F5903}", "::{679f85cb-0220-4080-b29b-5540cc05aab6}"] { assert_eq!(d(i), Destino::Inicio, "{i}"); }
+        for i in ["", "shell:::{F874310E-B6B7-47DC-BC84-B9E6B38F5903}", "::{679f85cb-0220-4080-b29b-5540cc05aab6}"] { assert_eq!(d(i), Destino::Inicio, "{i}"); }
         assert_eq!(destino(None), Destino::Inicio);
         let zip = t.join("a.zip");
-        for w in ["::{645FF040-5081-101B-9F08-00AA002F954E}", r"C:\no\existe", "relativa", zip.to_str().unwrap()] { assert_eq!(d(w), Destino::DeWindows(w.into()), "{w}"); }
+        assert_eq!(d("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"), Destino::Pagina("Este equipo"));
+        for i in ["::{645FF040-5081-101B-9F08-00AA002F954E}", "shell:RecycleBinFolder"] { assert_eq!(d(i), Destino::Pagina("Papelera"), "{i}"); }
+        for w in ["::{26EE0668-A00A-44D7-9371-BEB064C98683}", r"C:\no\existe", "relativa", zip.to_str().unwrap()] { assert_eq!(d(w), Destino::DeWindows(w.into()), "{w}"); }
         std::fs::remove_dir_all(t).unwrap();
     }
 

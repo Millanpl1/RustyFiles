@@ -65,7 +65,7 @@ pub fn principal_con(orden: &str, args: Vec<PathBuf>) -> i32 {
             ("imprimir", [r]) => ejecutar(r, w!("print"), 0),
             ("expulsar", [r]) => con_hilos(|_| { let n = ejecutar(r, w!("eject"), SEE_MASK_INVOKEIDLIST); std::thread::sleep(std::time::Duration::from_secs(2)); n }),
             ("acceso", [r]) => crate::siempre::acceso(r),
-            ("vaciar", _) => unsafe { SHEmptyRecycleBinW(None, PCWSTR::null(), 0) }.map_or(2, |_| 0),
+            ("vaciar", _) => unsafe { SHEmptyRecycleBinW(None, PCWSTR::null(), 7) }.map_or(2, |_| 0),
             ("copiar" | "mover" | "borrar" | "borrar-ya", a) => operar(orden, a),
             _ => 1,
         }
