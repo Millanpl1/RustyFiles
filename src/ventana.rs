@@ -68,6 +68,9 @@ unsafe fn borde(v: HWND) -> i32 {
 }
 
 unsafe extern "system" fn proceso(v: HWND, m: u32, w: WPARAM, l: LPARAM, _id: usize, _d: usize) -> LRESULT {
+    if matches!(m, WM_ACTIVATE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_CAPTURECHANGED | WM_CANCELMODE | WM_KEYDOWN | WM_KILLFOCUS | WM_SETFOCUS) {
+        crate::diario(|| format!("aviso {m:04x} {w:x} {},{}", l as i16, (l >> 16) as i16));
+    }
     unsafe {
         match m {
             // A pantalla completa no hay marco: no se toca nada.
@@ -408,7 +411,9 @@ pub fn calentar(rutas: &[PathBuf]) {
     UNA.call_once(|| {
         let _ = std::thread::Builder::new().stack_size(512 * 1024).spawn(move || unsafe {
             if OleInitialize(None).is_ok() {
-                let _ = crate::ayudante::Pidls::new(&[r]).and_then(|p| p.datos());
+                let d = crate::ayudante::Pidls::new(&[r]).and_then(|p| p.datos());
+                crate::diario(|| format!("calentar: {:?}", d.as_ref().map(|_| ())));
+                drop(d);
                 OleUninitialize();
             }
         });
@@ -433,10 +438,13 @@ unsafe fn sacar(v: HWND) {
         SetTimer(v, LATIDO_ID, 10, None);
         // Lo que sigue puede tardar, y hasta entonces se queda en pantalla lo ultimo que se pinto: que sea sin el dibujo.
         RedrawWindow(v, std::ptr::null(), std::ptr::null_mut(), RDW_INTERNALPAINT | RDW_UPDATENOW);
+        crate::diario(|| format!("sacar: pintado, boton {}", boton_abajo()));
         let datos = crate::ayudante::Pidls::new(&s.rutas).and_then(|p| p.datos());
+        crate::diario(|| format!("sacar: datos {:?}, boton {}", datos.as_ref().map(|_| ()), boton_abajo()));
         // Preparar los datos puede tardar. Si ya se solto, no se deja caer donde este ahora el raton.
         if let (Ok(d), true) = (datos, boton_abajo()) {
-            let _ = SHDoDragDrop(Some(windows::Win32::Foundation::HWND(v)), &d, None::<&IDropSource>, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK);
+            let r = SHDoDragDrop(Some(windows::Win32::Foundation::HWND(v)), &d, None::<&IDropSource>, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK);
+            crate::diario(|| format!("sacar: fin {r:?}"));
         }
         KillTimer(v, LATIDO_ID);
     }

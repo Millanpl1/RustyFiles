@@ -1729,6 +1729,18 @@ fn poner_columnas(app: &App) {
     app.set_con_creada(c);
 }
 
+/// Lo que va pasando, a un archivo. Solo en la copia que se compila para las pruebas en Windows: en la que se publica no
+/// queda nada de esto.
+#[cfg(windows)]
+pub fn diario(t: impl FnOnce() -> String) {
+    if option_env!("EXPLORADOR_DIARIO").is_none() { return; }
+    use std::io::Write;
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() % 1_000_000);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("explorador-diario.txt")) {
+        let _ = writeln!(f, "{ms:06} {}", t());
+    }
+}
+
 /// Los ajustes se escriben un poco despues, por si se sigue cambiando.
 fn guardar_luego(app: &App) {
     let d = app.as_weak();

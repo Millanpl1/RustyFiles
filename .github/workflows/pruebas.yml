@@ -50,7 +50,7 @@ jobs:
         run: |
           sudo apt-get update -q && sudo apt-get install -yq gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
           rustup target add x86_64-pc-windows-gnu
-          cargo build --profile rapido --target x86_64-pc-windows-gnu
+          EXPLORADOR_DIARIO=1 cargo build --profile rapido --target x86_64-pc-windows-gnu
           mkdir hecha && cp target/x86_64-pc-windows-gnu/rapido/explorador.exe hecha/Explorador.exe
       - uses: actions/upload-artifact@v5
         with: { name: app, path: hecha }
@@ -67,4 +67,5 @@ jobs:
       - uses: actions/download-artifact@v5
         with: { name: app, path: app }
       - shell: pwsh
+        env: { LAB: 1 }
         run: ./pruebas/windows.ps1 -Exe "$pwd\app\Explorador.exe"

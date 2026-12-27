@@ -74,7 +74,7 @@ function Clic([int]$x, [int]$y) {
 function Teclas([string]$t) { Intrusa; [System.Windows.Forms.SendKeys]::SendWait($t); Start-Sleep -Milliseconds 350 }
 # «Usar siempre esta app»: la antepenultima del menu «⋯», y una mas arriba si ya lo es.
 function Siempre([int]$sube = 3) { Clic -28 68; 1..$sube | ForEach-Object { Teclas '{UP}' }; Teclas '{ENTER}' }
-function Intenta([string]$que, [scriptblock]$b) { try { & $b } catch { Di $false "${que}: $_" } }
+function Intenta([string]$que, [scriptblock]$b) { if ($env:LAB -and $que -notlike 'lab*') { return }; try { & $b } catch { Di $false "${que}: $_" } }
 
 $t = Join-Path $env:RUNNER_TEMP 'banco'; $c = Join-Path $t 'Caja ñ'
 New-Item -ItemType Directory -Force $c, (Join-Path $t 'Otra') | Out-Null
@@ -250,6 +250,33 @@ Intenta 'sitio' {
   $f = Join-Path $env:APPDATA 'Explorador\ajustes.txt'; Set-Content $f ((Get-Content $f -Encoding utf8) -replace '^sitio=.*', 'sitio=9000,300') -Encoding utf8NoBOM
   $h = Abre; $b = Donde $h; $w = [System.Windows.Forms.SystemInformation]::VirtualScreen; Di ($b[0] -ge -10 -and $b[0] -lt $w.Width - 200 -and $b[1] -ge 0 -and $b[1] -lt $w.Height - 200) "sitio: si ese monitor ya no esta, sale en el que hay: $b en $($w.Width)x$($w.Height)"
   Fuera
+}
+$diario = Join-Path ([IO.Path]::GetTempPath()) 'explorador-diario.txt'
+function Cuenta([string]$que) { $script:n++; if ($script:n -le 9) { Write-Output "::notice title=diario::$que%0A$((Get-Content $diario -ErrorAction SilentlyContinue | Select-Object -Last 60) -join '%0A')" | Out-Host } }
+Intenta 'lab deshacer' {
+  $script:n = 0
+  1..14 | ForEach-Object {
+    Cierra; 'uno', 'dos', 'tres' | ForEach-Object { Set-Content (Join-Path $c "$_.txt") $_ }; Remove-Item $diario -ErrorAction SilentlyContinue
+    Start-Process $Exe "`"$c`""; [void](Espera { (Titulo) -like 'Caja ñ*' }); Coloca; $q = @([U]::Delante())
+    Teclas '{DOWN}'; Teclas '{DEL}'; $a = Espera { @(Get-ChildItem $c).Count -eq 2 }; $q += [U]::Delante(); Teclas '^z'; $q += [U]::Delante(); $b = Espera { @(Get-ChildItem $c).Count -eq 3 }; $q += [U]::Delante()
+    Di ($a -and $b) "lab deshacer $($_): borra $a, vuelve $b"; if (-not ($a -and $b)) { Cuenta "deshacer $($_): $($q -join ' > ')" }
+  }
+}
+Intenta 'lab arrastrar' {
+  $script:n = 0; $d = Join-Path $t 'Arrastre'; New-Item -ItemType Directory -Force "$d\A" | Out-Null; 'dos', 'uno' | ForEach-Object { Set-Content "$d\A\$_.txt" $_ }
+  1..16 | ForEach-Object {
+    Cierra; Remove-Item $diario -ErrorAction SilentlyContinue; Start-Process $Exe "`"$d\A`""; [void](Espera { (Titulo) -like 'A - *' }); Coloca
+    $v = $script:suya = (Ventana).MainWindowHandle; [void][U]::MoveWindow($v, 0, 330, 1000, 420, $true); Start-Sleep 1
+    Clic 400 140; $antes = Foto 330 2 300 70; $q = @([U]::Delante())
+    Agarra 400 140; $q += [U]::Delante(); Lleva 420 20; $m = [Diagnostics.Stopwatch]::StartNew(); Lleva 420 -20 2; Lleva 420 -110 3; $limpia = $llega = 0; $peor = 0
+    while ($m.ElapsedMilliseconds -lt 5000 -and -not ($limpia -and $llega)) {
+      if (-not $limpia) { $n = Cambia $antes (Foto 330 2 300 70); $peor = [Math]::Max($peor, $n); if ($n -lt 3) { $limpia = $m.ElapsedMilliseconds } }
+      if (-not $llega -and [U]::Lleva()) { $llega = $m.ElapsedMilliseconds }
+      [U]::mouse_event(1, 1, 0, 0, 0); Start-Sleep -Milliseconds 20; [U]::mouse_event(1, -1, 0, 0, 0)
+    }
+    $q += [U]::Delante(); $ok = $limpia -gt 0 -and $llega -gt 0; Suelta; Teclas '{ESC}'
+    Di $ok "lab arrastrar $($_): limpia $limpia, lleva $llega, peor $([int]$peor)"; if (-not $ok) { Cuenta "arrastrar $($_): $($q -join ' > ')" }
+  }
 }
 Intenta 'quitar' {
   Cierra; Start-Process $instalada; [void](Espera { Ventana }); Start-Sleep 2; Coloca

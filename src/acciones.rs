@@ -540,6 +540,8 @@ fn menu_papelera(app: &App, x: f32, y: f32) {
 
 /// Deshace lo ultimo, o rehace lo ultimo deshecho. Lo creado y lo borrado van y vuelven de la papelera.
 fn volver(app: &App, rehacer: bool) {
+    #[cfg(windows)]
+    crate::diario(|| con(|s| format!("volver {rehacer}: a medias {}, vueltas {}", s.acciones.a_medias(), s.acciones.vueltas.len())));
     // Borrar y Ctrl+Z seguidos: se espera a que acabe de borrar, o se desharia lo de antes.
     if let Some(hasta) = con(|s| s.acciones.a_medias().then(|| { s.acciones.luego.push_back(rehacer); s.acciones.cuenta })) {
         let d = app.as_weak();
@@ -1489,7 +1491,10 @@ pub fn conectar(app: &App) {
         let v = elegidas();
         app.set_arr_texto(if v.len() == 1 { filas().elegidas().first().and_then(|&i| filas().con_entrada(i, |e| crate::visible(e.corto()))).unwrap_or_default() } else { format!("{} elementos", v.len()) }.into());
         #[cfg(windows)]
-        ventana::calentar(&v);
+        {
+            crate::diario(|| format!("coger {}", v.len()));
+            ventana::calentar(&v);
+        }
         con(|s| (s.acciones.llevando, s.acciones.salto, s.al_soltar) = (v, false, None));
     });
     app.on_se_abre(|fila, lugar| hacia_dentro(fila, lugar).is_some());
@@ -1503,6 +1508,7 @@ pub fn conectar(app: &App) {
 #[cfg(windows)]
 fn sacar(app: &App) {
     let v = con(|s| s.acciones.llevando.clone());
+    crate::diario(|| format!("sacar {}", v.len()));
     if v.is_empty() { return; }
     let (d, e) = (app.as_weak(), app.as_weak());
     ventana::arrastrar_fuera(v, move || if let Some(app) = d.upgrade() {
@@ -1522,7 +1528,7 @@ fn sacar(_: &App) {}
 #[cfg(windows)]
 fn vigilar(app: &App) {
     if ventana::boton_abajo() {
-        if ventana::ajena() { app.invoke_salir(); sacar(app); }
+        if ventana::ajena() { crate::diario(|| "ajena".into()); app.invoke_salir(); sacar(app); }
     } else if app.get_suelto() {
         // Se solto donde no se pudo oir.
         app.invoke_no_apuntar();
