@@ -142,7 +142,8 @@ function Pide([string]$nombre, [string]$crea, [string]$teclas, [string]$titulo, 
 Intenta 'elegir' {
   Cierra; Start-Process $instalada '--portero'; Start-Sleep 3
   $x = Portero; Di ($x.Count -eq 1) "el portero espera ($($x.Count))"
-  $u = Get-Process -Id $x[0].ProcessId; Di ($u.PrivateMemorySize64 -lt 6MB) ("y ocupa {0:N1} MB propios" -f ($u.PrivateMemorySize64 / 1MB))
+  $u = Get-Process -Id $x[0].ProcessId; $tope = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 16MB } else { 6MB } # en ARM va emulada
+  Di ($u.PrivateMemorySize64 -lt $tope) ("y ocupa {0:N1} MB propios" -f ($u.PrivateMemorySize64 / 1MB))
   $abrir = "New-Object System.Windows.Forms.OpenFileDialog -Property @{ Filter = 'Textos|*.txt'; InitialDirectory = '$c' }"
   Pide 'abrir' $abrir '{HOME} {ENTER}' 'Elige*' "OK $(Join-Path $c 'dos.txt')"
   Pide 'varios' ($abrir -replace '\}$', '; Multiselect = $true }') '^a {ENTER}' 'Elige*' "OK $(('dos', 'tres', 'uno' | ForEach-Object { Join-Path $c "$_.txt" }) -join '+')"

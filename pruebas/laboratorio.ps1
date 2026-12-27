@@ -47,7 +47,7 @@ Prueba 1 'sin ventana' { & $una 1 }
 Prueba 2 'con ella abierta' { & $una 2 }
 Cierra
 Start-Process $x "--abrir `"$(Join-Path $t 'c3')`""; Start-Sleep 3
-foreach ($c in 0, 1) { foreach ($o in 1, 3) { try { Di "    $([M]::Busca((Join-Path $t 'c3'), $c, $o))" } catch { Di "    $_" } } }
+foreach ($cl in 0, 1) { foreach ($op in 1, 3) { try { Di "    $([M]::Busca((Join-Path $t 'c3'), $cl, $op))" } catch { Di "    $_" } } }
 Prueba 3 'cuando ya esta anotada' { & $una 3 }
 Cierra
 Prueba 4 'sin ventana' { & $una 4 }
