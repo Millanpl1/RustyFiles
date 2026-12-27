@@ -104,7 +104,7 @@ impl Estado {
 }
 
 /// Lo que se espera por ello antes de decir que no se puede.
-const PACIENCIA: Duration = Duration::from_secs(4);
+const PACIENCIA: Duration = Duration::from_secs(10);
 
 #[cfg(test)]
 impl Estado {

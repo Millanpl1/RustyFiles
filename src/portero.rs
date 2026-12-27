@@ -234,11 +234,13 @@ unsafe extern "system" fn al_pasar_delante(_: HWINEVENTHOOK, _: u32, v: HWND, ob
     }
 }
 
-/// La ventana de Windows tarda un poco en tener todas sus piezas.
+/// La ventana de Windows tarda un poco en tener todas sus piezas, y varios segundos si el equipo va cargado o acaba de
+/// encenderse: primero se mira muy seguido y luego con calma, hasta unos quince segundos.
 fn mirar_otra_vez() {
     let (v, veces) = MIRANDO.get();
     let parar = || unsafe { KillTimer(YO.get(), 1); };
-    if unsafe { IsWindow(v) } == 0 || veces > 90 { return parar(); }
+    if unsafe { IsWindow(v) } == 0 || veces > 155 { return parar(); }
+    if veces == 90 { unsafe { SetTimer(YO.get(), 1, 200, None); } }
     MIRANDO.set((v, veces + 1));
     if reconocer(v).is_none() { return; }
     parar();

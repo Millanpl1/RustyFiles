@@ -28,6 +28,7 @@ public static class U {
     }
     return GetForegroundWindow() == h;
   }
+  public static string Titulo(IntPtr h) { var b = new System.Text.StringBuilder(200); GetWindowTextW(h, b, 200); return b.ToString(); }
   public static string Delante() { var h = GetForegroundWindow(); var a = new System.Text.StringBuilder(200); var b = new System.Text.StringBuilder(200); GetClassNameW(h, a, 200); GetWindowTextW(h, b, 200); return a + " «" + b + "»"; }
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref P p);
@@ -42,7 +43,7 @@ public static class U {
 }
 '@
 $script:lineas = @(); $script:mal = 0
-function Di([bool]$ok, [string]$que) { $script:lineas += $(if ($ok) { 'bien  ' } else { $script:mal++; 'MAL   ' }) + $que; Write-Host $script:lineas[-1] }
+function Di([bool]$ok, [string]$que) { if (-not $ok) { $que += " [delante: $([U]::Delante())]" }; $script:lineas += $(if ($ok) { 'bien  ' } else { $script:mal++; 'MAL   ' }) + $que; Write-Host $script:lineas[-1] }
 function Espera([scriptblock]$si, [double]$seg = 15) { $f = (Get-Date).AddSeconds($seg); while ((Get-Date) -lt $f) { if (& $si) { return $true }; Start-Sleep -Milliseconds 150 }; [bool](& $si) }
 function Ventana { Get-Process Explorador -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1 }
 function Titulo { $v = Ventana; if ($v) { $v.MainWindowTitle } else { '' } }
@@ -97,7 +98,7 @@ Intenta 'siempre' {
   foreach ($d in $c, $bajadas) { foreach ($nuevo in $false, $true) { foreach ($n in 'dos', 'uno', 'mil') {
     $a = Join-Path $d "$n.txt"; if (-not (Test-Path $a)) { continue }
     $m = [Diagnostics.Stopwatch]::StartNew(); $r = [U]::Mostrar($d, $a, $nuevo); $ms = $m.ElapsedMilliseconds
-    Start-Sleep 2; Coloca; Set-Clipboard 'nada'; Teclas '^+c'; Start-Sleep 1; $p = "$(Get-Clipboard)"
+    Start-Sleep 2; Coloca; Set-Clipboard 'nada'; Teclas '^+c'; [void](Espera { "$(Get-Clipboard)" -ne 'nada' } 5); $p = "$(Get-Clipboard)"
     Di (($r -eq 0) -and ($p -eq $a)) "mostrar en carpeta ($(if ($nuevo) { 'nuevo' } else { 'antiguo' })): elige «$p» en $ms ms ($r)"
   } } }
   Di (@(Get-Process Explorador | Where-Object { $_.MainWindowHandle -ne 0 }).Count -eq 1) 'todo en una sola ventana'
@@ -172,9 +173,10 @@ Intenta 'navegador' {
   Di (Espera { (& $e).MainWindowTitle -like 'dos.txt*' } 10) "y la pagina lo recibe: «$((& $e).MainWindowTitle)»"
   Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
 }
-# Arrastrar con el raton de verdad. Los puntos, en pixeles de la ventana de la app.
+# Arrastrar con el raton de verdad. Los puntos, en pixeles de la ventana de la app. Mientras se arrastra, la app tiene
+# otra ventana con el dibujo: por eso se pregunta a la suya y no a la primera que salga.
 Add-Type -AssemblyName System.Drawing
-function Punto([int]$x, [int]$y) { $p = New-Object U+P; $p.X = $x; $p.Y = $y; [void][U]::ClientToScreen((Ventana).MainWindowHandle, [ref]$p); $p }
+function Punto([int]$x, [int]$y) { $p = New-Object U+P; $p.X = $x; $p.Y = $y; [void][U]::ClientToScreen($script:suya, [ref]$p); $p }
 function Lleva([int]$x, [int]$y, [int]$pasos = 8) {
   $f = Punto $x $y; $o = [System.Windows.Forms.Cursor]::Position
   1..$pasos | ForEach-Object { [void][U]::SetCursorPos($o.X + ($f.X - $o.X) * $_ / $pasos, $o.Y + ($f.Y - $o.Y) * $_ / $pasos); [U]::mouse_event(1, 0, 0, 0, 0); Start-Sleep -Milliseconds 30 }
@@ -191,17 +193,18 @@ Intenta 'arrastrar' {
   [void](Espera { (& $e).MainWindowTitle -like 'nada*' } 30); Start-Sleep 2; $h = (& $e).MainWindowHandle; [void][U]::MoveWindow($h, 0, 0, 1000, 600, $true)
   Cierra; Start-Process $instalada "`"$d\A`""; [void](Espera { (Titulo) -like 'A - *' }); Start-Sleep 1; Coloca
   Teclas '^t'; Start-Sleep 1; Teclas '^l'; Set-Clipboard "$d\B"; Teclas '^v'; Teclas '{ENTER}'; [void](Espera { (Titulo) -like 'B - *' } 5); Clic 90 25
-  $v = (Ventana).MainWindowHandle; [void][U]::MoveWindow($v, 0, 330, 1000, 420, $true); Start-Sleep 1
+  $v = $script:suya = (Ventana).MainWindowHandle; [void][U]::MoveWindow($v, 0, 330, 1000, 420, $true); Start-Sleep 1
   try {
     Clic 400 140; $antes = Foto 330 2 300 70
     Agarra 400 140; Lleva 420 20; Lleva 420 -20; Lleva 420 -110; Start-Sleep -Milliseconds 700; $despues = Foto 330 2 300 70; $n = Cambia $antes $despues
     Di ($n -lt 3) ("arrastrar: al salir por arriba no queda nada pegado en el borde ({0:N1} % distinto)" -f $n)
     Suelta; Di (Espera { (& $e).MainWindowTitle -like 'cae dos*' } 8) "arrastrar: la pagina recibe el archivo: «$((& $e).MainWindowTitle)»"
     [void][U]::Frente($v); Start-Sleep -Milliseconds 500
-    Agarra 400 140; Lleva 300 25; $ok = Espera { (Titulo) -like 'B - *' } 4; Di $ok "arrastrar: parado en una pestaña, se abre: «$(Titulo)»"
-    Lleva 400 140; $ok = Espera { (Titulo) -like 'Dentro - *' } 4; Di $ok "arrastrar: y parado en una carpeta, tambien: «$(Titulo)»"
+    Agarra 400 140; Lleva 300 25; $ok = Espera { ([U]::Titulo($v)) -like 'B - *' } 4; Di $ok "arrastrar: parado en una pestaña, se abre: «$([U]::Titulo($v))»"
+    Lleva 400 140; $ok = Espera { ([U]::Titulo($v)) -like 'Dentro - *' } 4; Di $ok "arrastrar: y parado en una carpeta, tambien: «$([U]::Titulo($v))»"
     Suelta; Di (Espera { (Test-Path "$d\B\Dentro\dos.txt") -and -not (Test-Path "$d\A\dos.txt") } 8) 'arrastrar: suelto ahi, queda ahi'
-    Start-Sleep 1; Agarra 400 140; Lleva 420 -20; Lleva 420 -110; Start-Sleep -Milliseconds 500; Lleva 90 25; $ok = Espera { (Titulo) -like 'A - *' } 4; Di $ok "arrastrar: sale, vuelve a entrar y la pestaña se abre igual: «$(Titulo)»"
+    Start-Sleep 1; Agarra 400 140; Lleva 420 -20; Lleva 420 -110; Start-Sleep -Milliseconds 500; $uno = Foto 0 2 600 300; Lleva 90 25; Start-Sleep -Milliseconds 250; $dos = Foto 0 2 600 300; $ok = Espera { ([U]::Titulo($v)) -like 'A - *' } 4
+    Di $ok ("arrastrar: sale, vuelve a entrar y la pestaña se abre igual: «$([U]::Titulo($v))» ({0:N1} % distinto al entrar, {1:N1} % luego)" -f (Cambia $uno $dos), (Cambia $dos (Foto 0 2 600 300)))
     Lleva 400 260; Suelta; Di (Espera { Test-Path "$d\A\dos.txt" } 8) 'arrastrar: y lo suelta ahi'
     Start-Sleep 1; Agarra 400 172; Lleva 420 60; [void][U]::Frente($h); Lleva 420 80; Lleva 420 100; Start-Sleep -Milliseconds 500; Suelta
     Di (Espera { (& $e).MainWindowTitle -like 'cae uno*' } 8) "arrastrar: si otra ventana se pone encima, cae en ella: «$((& $e).MainWindowTitle)»"
@@ -213,5 +216,7 @@ Intenta 'quitar' {
   Di (Espera { -not (Test-Path $orden) }) 'al desactivarla, el registro queda como estaba'
 }
 Cierra
-Write-Output "::$(if ($script:mal) { 'error' } else { 'notice' }) title=ventana::$($script:lineas -join '%0A')"
+# GitHub corta los avisos largos: van por trozos, y lo que salio mal, primero.
+$todas = @($script:lineas | Where-Object { $_ -like 'MAL*' }) + @($script:lineas | Where-Object { $_ -notlike 'MAL*' })
+for ($i = 0; $i -lt $todas.Count; $i += 22) { Write-Output "::$(if ($script:mal) { 'error' } else { 'notice' }) title=ventana $($i / 22)::$($todas[$i..($i + 21)] -join '%0A')" }
 exit $(if ($script:mal) { 1 } else { 0 })

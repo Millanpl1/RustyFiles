@@ -1080,8 +1080,8 @@ export component App inherits Window {
                     }
                     Rectangle {
                         background: Tema.panel; border-radius: 14px; clip: true;
-                        border-width: root.obj-lista && root.obj-fila < 0 && !root.arrastrando ? 2px : 1px;
-                        border-color: root.obj-lista && root.obj-fila < 0 && !root.arrastrando ? Tema.acento : Tema.linea;
+                        border-width: root.obj-lista && root.obj-fila < 0 && root.arrastrando == root.suelto ? 2px : 1px;
+                        border-color: root.obj-lista && root.obj-fila < 0 && root.arrastrando == root.suelto ? Tema.acento : Tema.linea;
                         VerticalLayout {
                             // Que se esta viendo, cuando no es la carpeta tal cual.
                             if root.mirada != "" : Rectangle {
