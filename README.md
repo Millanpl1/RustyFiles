@@ -41,7 +41,7 @@ Guarda un solo archivo, `%APPDATA%\Explorador\ajustes.txt`: tema, tamaño de la 
 
 La app mira al abrir, y cada seis horas, si hay una versión nueva publicada. Si la hay sale **Actualizar** arriba a la derecha. No baja nada hasta que lo pulsas; entonces comprueba que llegó entera (SHA-256), se cambia y se vuelve a abrir con tus pestañas.
 
-Las versiones se publican aquí mismo, en [Releases](https://github.com/Millanpl1/RustyFiles/releases). `./publicar.sh "Una novedad" "Otra"` compila la versión que diga `Cargo.toml` y la publica con sus dos archivos, `Explorador.exe` y `version.txt`:
+Las versiones se publican aquí mismo, en [Releases](https://github.com/Millanpl1/RustyFiles/releases). Para sacar una: se sube el número en `Cargo.toml`, se cuenta lo que trae en `novedades.txt` y se pulsa **Run workflow** en [Actions → publicar](https://github.com/Millanpl1/RustyFiles/actions/workflows/publicar.yml). Se compila sola y se publica con dos archivos, `Explorador.exe` y `version.txt`:
 
 ```
 version=0.4.1
@@ -70,6 +70,8 @@ Usan los resortes de Slint (`spring(rebote)`), el mismo modelo que Motion. Las f
 ## Probar
 
 `cargo test`. Con `EXPLORADOR_MONO=5000` el mono da más pasos, con `EXPLORADOR_SEMILLA=1` cambia lo que hace y con `EXPLORADOR_RAROS=carpeta` pasa por esos archivos. `EXPLORADOR_PARTES=medidas,novedades` corre solo esas partes.
+
+En cada cambio, GitHub corre las pruebas en un Windows de verdad y maneja allí la app con ratón y teclado (`pruebas/windows.ps1`).
 
 ## Compilar
 

@@ -1,0 +1,20 @@
+# El boton «Run workflow» publica la version que diga Cargo.toml. Desde entonces a todos les sale «Actualizar».
+name: publicar
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main }
+      - name: Lo que hace falta para compilar para Windows
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+          rustup target add x86_64-pc-windows-gnu
+      - name: Compilar y publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./publicar.sh

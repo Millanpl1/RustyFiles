@@ -1,0 +1,41 @@
+# Prueba la app en un Windows de verdad: las pruebas del codigo y la ventana entera.
+name: pruebas
+on:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pruebas del codigo
+        shell: pwsh
+        run: |
+          cargo test --profile rapido -- --include-ignored --test-threads=1 2>&1 | Tee-Object salida.txt
+          $mal = $LASTEXITCODE
+          $r = (Select-String -Path salida.txt -Pattern '^error|FAILED|panicked|^test result|left:|right:' | Select-Object -First 25 | ForEach-Object Line) -join '%0A'
+          Write-Output "::$(if ($mal) { 'error' } else { 'notice' }) title=codigo::$r"
+          exit $mal
+      - name: La app, y otra que se cree vieja para actualizarla
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cargo build --profile rapido
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\actual" | Out-Null
+          Copy-Item target/rapido/explorador.exe "$env:RUNNER_TEMP\actual\Explorador.exe"
+          gh release download --pattern Explorador.exe --dir "$env:RUNNER_TEMP\publicada"
+          if ($LASTEXITCODE) { Write-Host 'Aun no hay ninguna version publicada'; exit 0 }
+          (Get-Content Cargo.toml -Raw) -replace '(?m)^version = ".*"', 'version = "0.0.1"' | Set-Content Cargo.toml
+          cargo build --profile rapido
+      - name: La ventana entera
+        if: always()
+        shell: pwsh
+        run: ./pruebas/windows.ps1 -Exe "$env:RUNNER_TEMP\actual\Explorador.exe" -Publicada "$env:RUNNER_TEMP\publicada\Explorador.exe" -Vieja target/rapido/explorador.exe
