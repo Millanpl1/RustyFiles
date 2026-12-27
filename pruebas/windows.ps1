@@ -79,7 +79,8 @@ Intenta 'abrir' {
   Di ($u -lt 3) ("en reposo gasta {0:N1} % de un nucleo y {1:N0} MB propios" -f $u, ($v.PrivateMemorySize64 / 1MB))
 }
 Intenta 'papelera' {
-  Teclas '{DOWN}'; Teclas '{DEL}'
+  # Las ventanas propias de la maquina a veces se ponen delante y se quedan con la tecla.
+  [void][U]::Frente((Ventana).MainWindowHandle); Start-Sleep -Milliseconds 500; Teclas '{DOWN}'; Teclas '{DEL}'
   Di (Espera { @(Get-ChildItem $c).Count -eq 2 }) 'Supr manda a la papelera'
   Teclas '^z'; Di (Espera { @(Get-ChildItem $c).Count -eq 3 }) 'Ctrl+Z lo saca de la papelera'
   Di (-not (Get-ChildItem $c | Where-Object { (Get-Content $_.FullName) -ne $_.BaseName })) 'vuelve con su contenido'
@@ -139,7 +140,7 @@ function Pide([string]$nombre, [string]$crea, [string]$teclas, [string]$titulo, 
   $ok = Espera { (Titulo) -like $titulo } 20; Di $ok "${nombre}: sale la nuestra, «$(Titulo)», en $($m.ElapsedMilliseconds) ms"
   if ($ok) {
     Start-Sleep 2; Di ([U]::GetForegroundWindow() -eq (Ventana).MainWindowHandle) "${nombre}: esta delante: $([U]::Delante())"
-    if ($nombre -eq 'abrir') { Di ((Titulo) -like 'Elige un archivo*') "${nombre}: sabe que solo quieren uno: «$(Titulo)»" }
+    if ($nombre -eq 'abrir') { Di (Espera { (Titulo) -like 'Elige un archivo*' } 12) "${nombre}: sabe que solo quieren uno: «$(Titulo)»" }
     $teclas -split ' ' | ForEach-Object { Teclas $_ }
     [void](Espera { Test-Path $sale } 8)
   }

@@ -195,9 +195,10 @@ fn deja_varios(lista: isize) -> Option<bool> {
     };
     let ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
     let mut r: windows_core::Result<_> = mirar();
-    for _ in 0..6 {
-        if r.is_ok() { break; }
-        std::thread::sleep(Duration::from_millis(200));
+    // En un equipo lento o cargado, la lista puede tardar varios segundos en estar.
+    for i in 0..30 {
+        if r.is_ok() || unsafe { IsWindow(lista as HWND) } == 0 { break; }
+        std::thread::sleep(Duration::from_millis(if i < 6 { 200 } else { 500 }));
         r = mirar();
     }
     if ok { unsafe { CoUninitialize() }; }
