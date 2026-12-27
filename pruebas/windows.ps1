@@ -188,7 +188,7 @@ function Foto([int]$x, [int]$y, [int]$w, [int]$h) { $p = Punto $x $y; $b = New-O
 function Cambia($a, $b) { $n = 0; $t = 0; for ($y = 0; $y -lt $a.Height; $y += 3) { for ($x = 0; $x -lt $a.Width; $x += 3) { $t++; if ($a.GetPixel($x, $y) -ne $b.GetPixel($x, $y)) { $n++ } } }; 100 * $n / $t }
 Intenta 'arrastrar' {
   $d = Join-Path $t 'Arrastre'; New-Item -ItemType Directory -Force "$d\A", "$d\B\Dentro" | Out-Null; 'dos', 'uno' | ForEach-Object { Set-Content "$d\A\$_.txt" $_ }
-  $w = Join-Path $t 'suelta.html'; Set-Content $w '<title>nada</title><body style="height:90vh" ondragover="event.preventDefault()" ondrop="event.preventDefault(); event.dataTransfer.files[0].text().then(t => document.title = `cae ${t.trim()}`)">'
+  $w = Join-Path $t 'suelta.html'; Set-Content $w '<title>nada</title><body style="height:90vh" ondragover="event.preventDefault(); document.title = 'encima'" ondrop="event.preventDefault(); event.dataTransfer.files[0].text().then(t => document.title = `cae ${t.trim()}`)">'
   Start-Process "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe" "--no-first-run --no-default-browser-check --user-data-dir=`"$t\edge2`" --new-window `"file:///$($w -replace '\\', '/')`""
   $e = { Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1 }
   [void](Espera { (& $e).MainWindowTitle -like 'nada*' } 30); Start-Sleep 2; $h = (& $e).MainWindowHandle; [void][U]::MoveWindow($h, 0, 0, 1000, 600, $true)
@@ -197,8 +197,15 @@ Intenta 'arrastrar' {
   $v = $script:suya = (Ventana).MainWindowHandle; [void][U]::MoveWindow($v, 0, 330, 1000, 420, $true); Start-Sleep 1
   try {
     Clic 400 140; $antes = Foto 330 2 300 70
-    Agarra 400 140; Lleva 420 20; Lleva 420 -20; Lleva 420 -110; Start-Sleep -Milliseconds 700; $despues = Foto 330 2 300 70; $n = Cambia $antes $despues
-    Di ($n -lt 3) ("arrastrar: al salir por arriba no queda nada pegado en el borde ({0:N1} % distinto)" -f $n)
+    # La primera vez es la mas lenta: Windows carga lo suyo. Se mide desde que el raton sale.
+    Agarra 400 140; Lleva 420 20; $m = [Diagnostics.Stopwatch]::StartNew(); Lleva 420 -20 2; Lleva 420 -110 3; $limpia = $llega = 0; $peor = 0
+    while ($m.ElapsedMilliseconds -lt 10000 -and -not ($limpia -and $llega)) {
+      if (-not $limpia) { $n = Cambia $antes (Foto 330 2 300 70); $peor = [Math]::Max($peor, $n); if ($n -lt 3) { $limpia = $m.ElapsedMilliseconds } }
+      if (-not $llega -and (& $e).MainWindowTitle -like 'encima*') { $llega = $m.ElapsedMilliseconds }
+      [U]::mouse_event(1, 1, 0, 0, 0); Start-Sleep -Milliseconds 20; [U]::mouse_event(1, -1, 0, 0, 0)
+    }
+    Di ($limpia -gt 0 -and $limpia -lt 700) ("arrastrar: al salir por arriba no queda nada pegado en el borde (limpio a los $limpia ms; lo peor, {0:N1} % distinto)" -f $peor)
+    Di ($llega -gt 0 -and $llega -lt 3000) "arrastrar: y la pagina lo ve encima a los $llega ms"
     Suelta; Di (Espera { (& $e).MainWindowTitle -like 'cae dos*' } 8) "arrastrar: la pagina recibe el archivo: «$((& $e).MainWindowTitle)»"
     [void][U]::Frente($v); Start-Sleep -Milliseconds 500
     Agarra 400 140; Lleva 300 25; $ok = Espera { ([U]::Titulo($v)) -like 'B - *' } 4; Di $ok "arrastrar: parado en una pestaña, se abre: «$([U]::Titulo($v))»"
