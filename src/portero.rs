@@ -403,6 +403,7 @@ pub fn empezar(app: &App, d: Dialogo) {
     let yo = crate::ventana::hwnd();
     contar(&d, yo);
     al_frente(yo);
+    crate::elegir::empezar(app);
     if d.que == Que::Abrir {
         let (a, l) = (app.as_weak(), d.lista as isize);
         let _ = std::thread::Builder::new().stack_size(256 * 1024).spawn(move || if deja_varios(l) == Some(false) { crate::en_ventana(&a, |app| crate::elegir::solo_uno(&app)); });
@@ -422,7 +423,11 @@ fn anotar(d: &Dialogo, t: &[u16]) {
 }
 
 fn boton(d: &Dialogo, id: i32) {
-    unsafe { PostMessageW(d.v, WM_COMMAND, id as usize, if id == IDOK { d.boton as isize } else { 0 }) };
+    unsafe {
+        // La de elegir carpeta, con la orden a secas, entra en la carpeta en vez de darla.
+        if id == IDOK && d.que != Que::Abrir { PostMessageW(d.boton, BM_CLICK, 0, 0); return; }
+        PostMessageW(d.v, WM_COMMAND, id as usize, if id == IDOK { d.boton as isize } else { 0 });
+    }
 }
 
 fn contestar(app: &App, d: Dialogo, para: &str, r: Respuesta) {
@@ -452,7 +457,7 @@ fn contestar(app: &App, d: Dialogo, para: &str, r: Respuesta) {
     }
     anotar(&d, &t);
     boton(&d, IDOK);
-    let (a, desde, pregunto) = (app.as_weak(), Instant::now(), Cell::new(None::<Instant>));
+    let (a, desde, pregunto, otra) = (app.as_weak(), Instant::now(), Cell::new(None::<Instant>), Cell::new(d.que == Que::Carpeta));
     ENVIA.with(|t| t.start(TimerMode::Repeated, Duration::from_millis(30), move || {
         let Some(app) = a.upgrade() else { return };
         let parar = || ENVIA.with(Timer::stop);
@@ -472,6 +477,10 @@ fn contestar(app: &App, d: Dialogo, para: &str, r: Respuesta) {
                     contar(&d, yo);
                     al_frente(yo);
                 }
+            } else if otra.get() && desde.elapsed() > Duration::from_millis(1200) {
+                // Se quedo dentro de la carpeta: ahora si.
+                otra.set(false);
+                boton(&d, IDOK);
             } else if desde.elapsed() > Duration::from_secs(4) {
                 // No la quiso: que se vea lo que dice.
                 parar();
@@ -492,6 +501,7 @@ mod pruebas {
             ("Address: Local Disk (E:)", Some(r"E:\")), ("Dirección: Inicio", None), ("", None), ("Address: ", None)] {
             assert_eq!(carpeta_escrita(t, &s), r.map(PathBuf::from), "{t}");
         }
+        for (t, r) in [("Fotos (*.jpg;*.PNG)", &["jpg", "png"][..]), ("*.tar.gz;*.gz", &["gz"]), ("Todo (*.*)", &[]), ("Todos los archivos", &[])] { assert_eq!(tipos_de(t), r, "{t}"); }
         assert_eq!(nombre_bonito(Path::new(r"C:\a\brave.exe")), "Brave");
         assert_eq!(nombre_bonito(Path::new(r"C:\a\PickerHost.exe")), "");
     }

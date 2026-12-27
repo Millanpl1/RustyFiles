@@ -1777,9 +1777,14 @@ async fn para_otra(app: &App, t: &Temporal) {
     app.invoke_recargar();
     quieta(app).await;
     assert_eq!(nombres(app).len(), 5);
-    app.invoke_elige_escribir(10);
+    elegir::empezar(app);
     app.invoke_elige_aceptar();
     sale("propuesto", estas(&["foto nueva.png"]));
+    // El nombre esta marcado sin la extension: se escribe encima y con Enter se guarda.
+    escribe(app, "ñandú");
+    assert_eq!(app.get_elige_nombre(), "ñandú.png");
+    teclas(app, &[], Key::Return);
+    sale("escrito encima", estas(&["ñandú.png"]));
     app.invoke_pulsar(fila(app, "c.txt") as i32, false, false, false);
     assert_eq!(app.get_elige_nombre(), "c.txt");
     app.set_elige_nombre("  ñu.txt ".into());

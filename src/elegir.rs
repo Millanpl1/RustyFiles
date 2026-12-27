@@ -80,6 +80,14 @@ pub fn poner(app: &App, e: Encargo) {
     al_elegir(app);
 }
 
+/// Al guardar se empieza por el nombre, ya marcado hasta la extension para escribir encima.
+#[cfg(any(windows, test))]
+pub fn empezar(app: &App) {
+    if con(|s| s.encargo.as_ref().is_none_or(|e| e.que != Que::Guardar)) { return; }
+    let n = app.get_elige_nombre();
+    app.invoke_elige_escribir(std::path::Path::new(n.as_str()).file_stem().map_or(0, |t| t.len()) as i32);
+}
+
 /// La otra app solo quiere uno.
 #[cfg(any(windows, test))]
 pub fn solo_uno(app: &App) {

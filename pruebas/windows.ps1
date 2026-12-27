@@ -130,6 +130,7 @@ function Pide([string]$nombre, [string]$crea, [string]$teclas, [string]$titulo, 
   $ok = Espera { (Titulo) -like $titulo } 20; Di $ok "${nombre}: sale la nuestra, «$(Titulo)», en $($m.ElapsedMilliseconds) ms"
   if ($ok) {
     Start-Sleep 2; Di ([U]::GetForegroundWindow() -eq (Ventana).MainWindowHandle) "${nombre}: esta delante: $([U]::Delante())"
+    if ($nombre -eq 'abrir') { Di ((Titulo) -like 'Elige un archivo*') "${nombre}: sabe que solo quieren uno: «$(Titulo)»" }
     $teclas -split ' ' | ForEach-Object { Teclas $_ }
     [void](Espera { Test-Path $sale } 8)
   }
@@ -145,8 +146,10 @@ Intenta 'elegir' {
   Pide 'abrir' $abrir '{HOME} {ENTER}' 'Elige*' "OK $(Join-Path $c 'dos.txt')"
   Pide 'varios' ($abrir -replace '\}$', '; Multiselect = $true }') '^a {ENTER}' 'Elige*' "OK $(('dos', 'tres', 'uno' | ForEach-Object { Join-Path $c "$_.txt" }) -join '+')"
   Pide 'cancelar' $abrir '{ESC}' 'Elige*' 'Cancel '
-  Pide 'guardar' "New-Object System.Windows.Forms.SaveFileDialog -Property @{ Filter = 'Textos|*.txt'; FileName = 'propuesto'; InitialDirectory = '$c' }" '{ENTER}' 'Guardar*' "OK $(Join-Path $c 'propuesto.txt')"
-  Pide 'carpeta' "New-Object System.Windows.Forms.FolderBrowserDialog -Property @{ SelectedPath = '$c' }" '^{ENTER}' 'Elige una carpeta*' "OK $c"
+  Pide 'guardar' "New-Object System.Windows.Forms.SaveFileDialog -Property @{ Filter = 'Textos|*.txt'; FileName = 'propuesto'; InitialDirectory = '$c' }" 'otro {ENTER}' 'Guardar*' "OK $(Join-Path $c 'otro.txt')"
+  $carpeta = "New-Object System.Windows.Forms.FolderBrowserDialog -Property @{ InitialDirectory = '$t' }"
+  Pide 'carpeta' $carpeta '{HOME} ^{ENTER}' 'Elige una carpeta*' "OK $c"
+  Pide 'esta misma carpeta' $carpeta '^{ENTER}' 'Elige una carpeta*' "OK $t"
 }
 Intenta 'navegador' {
   $w = Join-Path $t 'pagina.html'; Set-Content $w '<title>espera</title><input type=file autofocus onchange="document.title = this.files[0].name + this.files[0].size">'
