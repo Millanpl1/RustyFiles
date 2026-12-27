@@ -696,9 +696,12 @@ export component App inherits Window {
     // La lista se movio debajo del raton.
     public function reapuntar() { if (root.obj-lista) { root.apuntar(root.arr-x, root.arr-y, root.arr-dentro); } }
     public function no-apuntar() { root.obj-fila = -1; root.obj-lugar = -1; root.obj-pestana = -1; root.obj-lista = false; root.arrastrando = false; root.suelto = false; root.saltado = false; }
+    // Fuera de la ventana el dibujo lo pone Windows: el de aqui se quita de golpe, sin desvanecerse.
+    property <bool> salido;
+    public function salir() { root.salido = true; root.no-apuntar(); }
     public function llevar(x: length, y: length) {
         root.apuntar(x, y, true);
-        if (x < 0px || y < 0px || x > root.width || y > root.height) { root.no-apuntar(); root.sacar(); }
+        if (x < 0px || y < 0px || x > root.width || y > root.height) { root.salir(); root.sacar(); }
     }
     public function dejar(copiar: bool, mover: bool) {
         if (root.arrastrando) { root.arrastrando = false; root.soltar(root.obj-fila, root.obj-lugar, root.obj-pestana, copiar, mover); }
@@ -1245,7 +1248,7 @@ export component App inherits Window {
                                                     } else if (ev.kind == PointerEventKind.cancel) { self.arrastra = false; if (!root.suelto) { root.no-apuntar(); } }
                                                 }
                                                 moved => {
-                                                    if (self.pressed && !self.arrastra && celda.f.elegida && !root.papelera && abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y) > 9px) { self.arrastra = true; root.arrastrando = true; root.coger(); }
+                                                    if (self.pressed && !self.arrastra && celda.f.elegida && !root.papelera && abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y) > 9px) { self.arrastra = true; root.salido = false; root.arrastrando = true; root.coger(); }
                                                     if (self.arrastra && root.arrastrando) { root.llevar(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
                                                 }
                                                 scroll-event(ev) => { if (ev.modifiers.control && ev.delta-y != 0) { root.cambiar-mosaico(ev.delta-y > 0 ? 1 : -1); return accept; } reject }
@@ -1530,7 +1533,7 @@ export component App inherits Window {
         Rectangle {
             property <float> v: root.arrastrando ? 1 : 0;
             animate v { duration: root.arrastrando ? 160ms : 110ms; easing: ease-out; }
-            visible: self.v > 0.01; opacity: self.v * 0.96;
+            visible: self.v > 0.01 && !root.salido; opacity: self.v * 0.96;
             x: min(root.arr-x + 14px, root.width - self.width - 6px); y: min(root.arr-y + 12px + 8px * (1 - self.v), root.height - 40px);
             width: min(300px, at.preferred-width + 28px); height: 32px; border-radius: 10px;
             background: Tema.texto;

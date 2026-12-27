@@ -31,6 +31,9 @@ pub struct Ajustes {
     pub baja: bool,
     pub ancho: u32,
     pub alto: u32,
+    /// La esquina de la ventana, en pixeles de todo el escritorio: asi se sabe tambien en que monitor estaba.
+    pub sitio: Option<(i32, i32)>,
+    pub maximizada: bool,
     pub fijados: Vec<PathBuf>,
     pub pestanas: Vec<PathBuf>,
     pub activa: usize,
@@ -49,7 +52,7 @@ const COLUMNAS: [&str; 4] = ["ver-fecha", "ver-tipo", "ver-tam", "ver-creado"];
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { oscuro: None, cuadricula: false, mosaico: 1, ocultos: false, panel: true, columna: 0, baja: false, ancho: 1160, alto: 720, fijados: vec![], pestanas: vec![], activa: 0,
+        Self { oscuro: None, cuadricula: false, mosaico: 1, ocultos: false, panel: true, columna: 0, baja: false, ancho: 1160, alto: 720, sitio: None, maximizada: false, fijados: vec![], pestanas: vec![], activa: 0,
             anchos: ANCHOS.map(|a| a.1), lateral: true, columnas: [true, true, true, false], extensiones: true, grupos: false, vistas: vec![] }
     }
 }
@@ -93,6 +96,8 @@ impl Ajustes {
             "tema={}\ncuadricula={}\nmosaico={}\nocultos={}\npanel={}\ncolumna={}\nbaja={}\nancho={}\nalto={}\n",
             match self.oscuro { None => "sistema", Some(true) => "oscuro", _ => "claro" },
             b(self.cuadricula), self.mosaico, b(self.ocultos), b(self.panel), self.columna, b(self.baja), self.ancho, self.alto);
+        if let Some((x, y)) = self.sitio { t += &format!("sitio={x},{y}\n"); }
+        t += &format!("maximizada={}\n", b(self.maximizada));
         for (k, v) in [("fijado", &self.fijados), ("pestana", &self.pestanas)] {
             for f in v {
                 // Una ruta con letras imposibles no se podria volver a leer: mejor no guardarla.
@@ -127,6 +132,8 @@ impl Ajustes {
                 "baja" => a.baja = si,
                 "ancho" => a.ancho = n.unwrap_or(1160).clamp(640, 8000) as u32,
                 "alto" => a.alto = n.unwrap_or(720).clamp(380, 8000) as u32,
+                "sitio" => a.sitio = v.split_once(',').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))),
+                "maximizada" => a.maximizada = si,
                 "fijado" if a.fijados.len() < 40 && Path::new(v).is_absolute() => a.fijados.push(v.into()),
                 "pestana" if a.pestanas.len() < crate::MAX_PESTANAS && (Path::new(v).is_absolute() || crate::sistema::especial(Path::new(v))) => a.pestanas.push(v.into()),
                 "activa" => a.activa = n.unwrap_or(0).max(0) as usize,
@@ -159,13 +166,14 @@ mod pruebas {
     fn van_y_vuelven() {
         // En Windows una ruta entera empieza por el disco.
         let r = |t: &str| PathBuf::from(if cfg!(windows) { format!("C:{t}") } else { t.to_owned() });
-        let a = Ajustes { oscuro: Some(true), cuadricula: true, mosaico: 3, columna: 2, baja: true, ancho: 900, fijados: vec![r("/a=b/ñ c"), r("/z")], pestanas: vec![r("/uno"), r("/dos tres")], activa: 1,
+        let a = Ajustes { oscuro: Some(true), cuadricula: true, mosaico: 3, columna: 2, baja: true, ancho: 900, sitio: Some((-1920, 45)), maximizada: true, fijados: vec![r("/a=b/ñ c"), r("/z")], pestanas: vec![r("/uno"), r("/dos tres")], activa: 1,
             anchos: [300, 0, 100, 61, 62, 63, 64], lateral: false, columnas: [false, true, false, true], extensiones: false, grupos: true,
             vistas: vec![(r("/x|y z"), Vista { cuadricula: true, mosaico: 2, columna: 4, baja: true })], ..Default::default() };
         assert_eq!(Ajustes::de_texto(&a.a_texto()), a);
         assert_eq!(Ajustes::de_texto(&a.a_texto().replace('\n', "\r\n")), a);
         assert_eq!(Ajustes::de_texto(""), Ajustes::default());
-        let malo = Ajustes::de_texto(&"ancho=-5\nmosaico=99\n=\ncolumna=x\nfijado=relativa\npestana=relativa\nactiva=7\nbasura\na-tipo=9999\na-tam=x\nvista=si|1\nvista=si|99|-4|no|/ok".replace("/ok", r("/ok").to_str().unwrap()));
+        let malo = Ajustes::de_texto(&"ancho=-5\nmosaico=99\n=\ncolumna=x\nfijado=relativa\npestana=relativa\nactiva=7\nsitio=12\nbasura\na-tipo=9999\na-tam=x\nvista=si|1\nvista=si|99|-4|no|/ok".replace("/ok", r("/ok").to_str().unwrap()));
+        assert_eq!((malo.sitio, Ajustes::de_texto("sitio=1,99999999999").sitio, Ajustes::de_texto("sitio=x,2").sitio), (None, None, None));
         assert_eq!((malo.anchos[4], malo.anchos[5]), (320, 78));
         assert_eq!(malo.vistas, [(r("/ok"), Vista { cuadricula: true, mosaico: 3, columna: 0, baja: false })]);
         assert_eq!((malo.ancho, malo.mosaico, malo.columna, malo.fijados.len() + malo.pestanas.len() + malo.activa), (640, 3, 0, 0));

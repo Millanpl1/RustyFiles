@@ -1,4 +1,5 @@
 Arrastra un archivo y quédate encima de una pestaña o carpeta: se abre sola
+Se abre en el mismo monitor y sitio donde la dejaste
 Sacar archivos de la ventana ya no la congela
 Cuando otra app pide un archivo, sale esta ventana y no la de Windows
 La papelera se abre aquí: restaurar, eliminar y vaciar

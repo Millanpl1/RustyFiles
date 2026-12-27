@@ -1488,6 +1488,8 @@ pub fn conectar(app: &App) {
     al!(app, on_coger, |app, ()| {
         let v = elegidas();
         app.set_arr_texto(if v.len() == 1 { filas().elegidas().first().and_then(|&i| filas().con_entrada(i, |e| crate::visible(e.corto()))).unwrap_or_default() } else { format!("{} elementos", v.len()) }.into());
+        #[cfg(windows)]
+        ventana::calentar(&v);
         con(|s| (s.acciones.llevando, s.acciones.salto, s.al_soltar) = (v, false, None));
     });
     app.on_se_abre(|fila, lugar| hacia_dentro(fila, lugar).is_some());
@@ -1520,7 +1522,7 @@ fn sacar(_: &App) {}
 #[cfg(windows)]
 fn vigilar(app: &App) {
     if ventana::boton_abajo() {
-        if ventana::ajena() { app.invoke_no_apuntar(); sacar(app); }
+        if ventana::ajena() { app.invoke_salir(); sacar(app); }
     } else if app.get_suelto() {
         // Se solto donde no se pudo oir.
         app.invoke_no_apuntar();

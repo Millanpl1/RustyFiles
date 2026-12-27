@@ -10,6 +10,13 @@ public static class U {
   public struct P { public int X, Y; }
   public struct R { public int L, T, D, B; }
   [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, ref R r);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, ref R r);
+  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int como);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowW(string c, string t);
+  // Lo que Windows dibuja junto al raton mientras lleva el los archivos.
+  public static bool Lleva() { return IsWindowVisible(FindWindowW("SysDragImage", null)); }
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int a, bool r);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -188,7 +195,7 @@ function Foto([int]$x, [int]$y, [int]$w, [int]$h) { $p = Punto $x $y; $b = New-O
 function Cambia($a, $b) { $n = 0; $t = 0; for ($y = 0; $y -lt $a.Height; $y += 3) { for ($x = 0; $x -lt $a.Width; $x += 3) { $t++; if ($a.GetPixel($x, $y) -ne $b.GetPixel($x, $y)) { $n++ } } }; 100 * $n / $t }
 Intenta 'arrastrar' {
   $d = Join-Path $t 'Arrastre'; New-Item -ItemType Directory -Force "$d\A", "$d\B\Dentro" | Out-Null; 'dos', 'uno' | ForEach-Object { Set-Content "$d\A\$_.txt" $_ }
-  $w = Join-Path $t 'suelta.html'; Set-Content $w '<title>nada</title><body style="height:90vh" ondragover="event.preventDefault(); document.title = `encima`" ondrop="event.preventDefault(); event.dataTransfer.files[0].text().then(t => document.title = `cae ${t.trim()}`)">'
+  $w = Join-Path $t 'suelta.html'; Set-Content $w '<title>nada</title><body style="height:90vh" ondragover="event.preventDefault()" ondrop="event.preventDefault(); event.dataTransfer.files[0].text().then(t => document.title = `cae ${t.trim()}`)">'
   Start-Process "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe" "--no-first-run --no-default-browser-check --user-data-dir=`"$t\edge2`" --new-window `"file:///$($w -replace '\\', '/')`""
   $e = { Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1 }
   [void](Espera { (& $e).MainWindowTitle -like 'nada*' } 30); Start-Sleep 2; $h = (& $e).MainWindowHandle; [void][U]::MoveWindow($h, 0, 0, 1000, 600, $true)
@@ -201,11 +208,11 @@ Intenta 'arrastrar' {
     Agarra 400 140; Lleva 420 20; $m = [Diagnostics.Stopwatch]::StartNew(); Lleva 420 -20 2; Lleva 420 -110 3; $limpia = $llega = 0; $peor = 0
     while ($m.ElapsedMilliseconds -lt 10000 -and -not ($limpia -and $llega)) {
       if (-not $limpia) { $n = Cambia $antes (Foto 330 2 300 70); $peor = [Math]::Max($peor, $n); if ($n -lt 3) { $limpia = $m.ElapsedMilliseconds } }
-      if (-not $llega -and (& $e).MainWindowTitle -like 'encima*') { $llega = $m.ElapsedMilliseconds }
+      if (-not $llega -and [U]::Lleva()) { $llega = $m.ElapsedMilliseconds }
       [U]::mouse_event(1, 1, 0, 0, 0); Start-Sleep -Milliseconds 20; [U]::mouse_event(1, -1, 0, 0, 0)
     }
     Di ($limpia -gt 0 -and $limpia -lt 700) ("arrastrar: al salir por arriba no queda nada pegado en el borde (limpio a los $limpia ms; lo peor, {0:N1} % distinto)" -f $peor)
-    Di ($llega -gt 0 -and $llega -lt 3000) "arrastrar: y la pagina lo ve encima a los $llega ms"
+    Di ($llega -gt 0 -and $llega -lt 3000) "arrastrar: y Windows lo lleva a los $llega ms"
     Suelta; Di (Espera { (& $e).MainWindowTitle -like 'cae dos*' } 8) "arrastrar: la pagina recibe el archivo: «$((& $e).MainWindowTitle)»"
     [void][U]::Frente($v); Start-Sleep -Milliseconds 500
     Agarra 400 140; Lleva 300 25; $ok = Espera { ([U]::Titulo($v)) -like 'B - *' } 4; Di $ok "arrastrar: parado en una pestaña, se abre: «$([U]::Titulo($v))»"
@@ -217,6 +224,24 @@ Intenta 'arrastrar' {
     Start-Sleep 1; Agarra 400 172; Lleva 420 60; [void][U]::Frente($h); Lleva 420 80; Lleva 420 100; Start-Sleep -Milliseconds 500; Suelta
     Di (Espera { (& $e).MainWindowTitle -like 'cae uno*' } 8) "arrastrar: si otra ventana se pone encima, cae en ella: «$((& $e).MainWindowTitle)»"
   } finally { Suelta; Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force }
+}
+Intenta 'sitio' {
+  function Donde([IntPtr]$h) { $r = New-Object U+R; [void][U]::GetWindowRect($h, [ref]$r); @($r.L, $r.T, ($r.D - $r.L), ($r.B - $r.T)) }
+  function Igual($a, $b) { $a[0] -eq $b[0] -and $a[1] -eq $b[1] -and [Math]::Abs($a[2] - $b[2]) -le 2 -and [Math]::Abs($a[3] - $b[3]) -le 2 }
+  function Abre { Start-Process $instalada "`"$c`""; [void](Espera { (Titulo) -like 'Caja ñ*' }); Start-Sleep 1; (Ventana).MainWindowHandle }
+  function Fuera { [void](Ventana).CloseMainWindow(); [void](Espera { -not (Ventana) } 8) }
+  Cierra; $h = Abre; [void][U]::MoveWindow($h, 130, 90, 860, 540, $true); Start-Sleep 1; $a = Donde $h; Fuera
+  $h = Abre; $b = Donde $h; Di ((Igual $a $b) -and $b[0] -eq 130) "sitio: se abre donde se dejo: $a -> $b"
+  [void][U]::MoveWindow($h, 60, 40, 800, 500, $true); Start-Sleep 5; $a = Donde $h; Cierra
+  $h = Abre; $b = Donde $h; Di (Igual $a $b) "sitio: tambien si se cierra a lo bruto: $a -> $b"
+  Start-Process $instalada "`"$t`""; [void](Espera { @(Get-Process Explorador | Where-Object MainWindowTitle).Count -eq 2 }); Start-Sleep 1
+  $dos = @(Get-Process Explorador | Where-Object MainWindowTitle | ForEach-Object { (Donde $_.MainWindowHandle)[0..1] -join ',' }); Di ($dos.Count -eq 2 -and $dos[0] -ne $dos[1]) "sitio: dos ventanas no se tapan del todo: $($dos -join ' y ')"
+  Cierra; $h = Abre; [void][U]::ShowWindow($h, 3); Start-Sleep 1; Fuera
+  $h = Abre; Di ([U]::IsZoomed($h)) "sitio: si estaba maximizada, vuelve maximizada: $(Donde $h)"
+  [void][U]::ShowWindow($h, 9); Start-Sleep 1; $b = Donde $h; Di ($b[2] -le 870) "sitio: y al restaurarla tiene su tamaño: $b"; Fuera
+  $f = Join-Path $env:APPDATA 'Explorador\ajustes.txt'; Set-Content $f ((Get-Content $f -Encoding utf8) -replace '^sitio=.*', 'sitio=9000,300') -Encoding utf8NoBOM
+  $h = Abre; $b = Donde $h; $w = [System.Windows.Forms.SystemInformation]::VirtualScreen; Di ($b[0] -ge -10 -and $b[0] -lt $w.Width - 200 -and $b[1] -ge 0 -and $b[1] -lt $w.Height - 200) "sitio: si ese monitor ya no esta, sale en el que hay: $b en $($w.Width)x$($w.Height)"
+  Fuera
 }
 Intenta 'quitar' {
   Cierra; Start-Process $instalada; [void](Espera { Ventana }); Start-Sleep 2; Coloca

@@ -1626,6 +1626,7 @@ fn guardar_ajustes(app: &App) {
     let a = con(|s| {
         s.espera_guardar.stop();
         if s.recordar { (s.ajustes.pestanas, s.ajustes.activa) = (s.pestanas.iter().map(|p| p.ruta.clone()).collect(), s.activa); }
+        anotar_sitio(s);
         s.ajustes.panel = app.get_ver_vista();
         s.ajustes.lateral = app.get_ver_lateral();
         s.ajustes.anchos = [app.get_l_elegido(), app.get_v_elegido(), app.get_p_elegido(), app.get_c_fecha(), app.get_c_tipo(), app.get_c_tam(), app.get_c_creada()].map(|x| x.round() as i32);
@@ -1634,6 +1635,17 @@ fn guardar_ajustes(app: &App) {
     });
     if !cfg!(test) { a.guardar(); }
 }
+
+/// Apunta donde esta la ventana, y dice si es otro sitio que el que habia.
+#[cfg(windows)]
+fn anotar_sitio(s: &mut Estado) -> bool {
+    let Some((d, m)) = ventana::sitio() else { return false };
+    let antes = (s.ajustes.sitio.replace(d), std::mem::replace(&mut s.ajustes.maximizada, m));
+    antes != (Some(d), m)
+}
+
+#[cfg(not(windows))]
+fn anotar_sitio(_: &mut Estado) -> bool { false }
 
 /// Cuanto miden las miniaturas en la pantalla. Se guardan las justas para unas dos ventanas.
 fn medida_minis(app: &App) {
@@ -2008,7 +2020,12 @@ fn main() -> Result<(), slint::PlatformError> {
     let ruta = pedida.or_else(|| ajustes.pestanas.get(ajustes.activa).cloned()).unwrap_or_else(sistema::inicio);
     #[cfg(windows)]
     if encargo.is_some() { ajustes.pestanas.clear(); }
+    // En el monitor y en el sitio donde se dejo.
+    #[cfg(windows)]
+    let sitio = if encargo.is_none() { ventana::donde(&mut ajustes, !relevo && !actualizada) } else { None };
     let app = construir(ruta, ajustes)?;
+    #[cfg(windows)]
+    if let Some((x, y)) = sitio { app.window().set_position(slint::PhysicalPosition::new(x, y)); }
     con(|s| s.recordar = recordar);
     let debil = app.as_weak();
     let _ = std::thread::Builder::new().stack_size(128 * 1024).spawn(move || vigia(debil));
@@ -2019,6 +2036,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let (Some(app), Some((b, tarea))) = (debil.upgrade(), sistema::memoria()) else { return };
         let t = format!("RAM {:.0} MB{}", b as f64 / 1048576.0, if tarea { "" } else { " (reservada)" });
         if app.get_memoria() != t.as_str() { app.set_memoria(t.into()); }
+        // No solo al cerrar: si se apaga el equipo con la app abierta, tambien se acuerda.
+        if !elegir::eligiendo() && con(anotar_sitio) { guardar_luego(&app); }
     });
     #[cfg(windows)]
     let _enganche = acciones::esperar_ventana(&app);
