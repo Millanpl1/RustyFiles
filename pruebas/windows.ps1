@@ -35,8 +35,10 @@ public static class U {
   [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
   [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern IntPtr ILCreateFromPathW(string r);
   [DllImport("shell32.dll")] static extern int SHOpenFolderAndSelectItems(IntPtr c, uint n, IntPtr[] v, uint f);
-  // Lo mismo que hacen los navegadores con «Mostrar en carpeta».
-  public static int Mostrar(string c, string a) { return SHOpenFolderAndSelectItems(ILCreateFromPathW(c), 1, new[] { ILCreateFromPathW(a) }, 0); }
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHParseDisplayName(string r, IntPtr b, out IntPtr p, uint q, out uint s);
+  static IntPtr Id(string r, bool nuevo) { IntPtr p; uint s; if (!nuevo) return ILCreateFromPathW(r); SHParseDisplayName(r, IntPtr.Zero, out p, 0, out s); return p; }
+  // Lo mismo que hacen los navegadores con «Mostrar en carpeta». Windows tiene dos formas de nombrar una carpeta.
+  public static int Mostrar(string c, string a, bool nuevo) { return SHOpenFolderAndSelectItems(Id(c, nuevo), 1, new[] { Id(a, nuevo) }, 0); }
 }
 '@
 $script:lineas = @(); $script:mal = 0
@@ -89,10 +91,14 @@ Intenta 'siempre' {
   Start-Sleep 3; Cierra
   Start-Process (Join-Path $t 'Otra')
   Di (Espera { (Titulo) -like 'Otra*' }) "Windows abre una carpeta con ella: «$(Titulo)»"
-  $r = [U]::Mostrar($c, (Join-Path $c 'dos.txt'))
-  Di (($r -eq 0) -and (Espera { (Titulo) -like 'Caja ñ*' })) "mostrar en carpeta: «$(Titulo)» ($r)"
-  Start-Sleep 3; Coloca; Set-Clipboard 'nada'; Teclas '^+c'; Start-Sleep 1
-  $p = "$(Get-Clipboard)"; Di ($p -like '*dos.txt*') "deja elegido el archivo: «$p»"
+  $bajadas = Join-Path $env:USERPROFILE 'Downloads'; New-Item -ItemType Directory -Force $bajadas | Out-Null
+  'cero', 'dos', 'mil' | ForEach-Object { Set-Content (Join-Path $bajadas "$_.txt") $_ }
+  foreach ($d in $c, $bajadas) { foreach ($nuevo in $false, $true) { foreach ($n in 'dos', 'uno', 'mil') {
+    $a = Join-Path $d "$n.txt"; if (-not (Test-Path $a)) { continue }
+    $m = [Diagnostics.Stopwatch]::StartNew(); $r = [U]::Mostrar($d, $a, $nuevo); $ms = $m.ElapsedMilliseconds
+    Start-Sleep 2; Coloca; Set-Clipboard 'nada'; Teclas '^+c'; Start-Sleep 1; $p = "$(Get-Clipboard)"
+    Di (($r -eq 0) -and ($p -eq $a)) "mostrar en carpeta ($(if ($nuevo) { 'nuevo' } else { 'antiguo' })): elige «$p» en $ms ms ($r)"
+  } } }
   Di (@(Get-Process Explorador | Where-Object { $_.MainWindowHandle -ne 0 }).Count -eq 1) 'todo en una sola ventana'
 }
 Intenta 'win+e' {

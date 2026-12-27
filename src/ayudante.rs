@@ -230,6 +230,17 @@ impl Pidls {
         Ok(v)
     }
 
+    /// La misma ruta por el camino antiguo. En Descargas, o en un disco que se pueda quitar, sale otro identificador
+    /// distinto, y Windows no los da por iguales.
+    pub fn antiguo(ruta: &std::path::Path) -> Option<Self> {
+        let p = unsafe { ILCreateFromPathW(PCWSTR(ancho(ruta.as_os_str()).as_ptr())) };
+        (!p.is_null()).then(|| Self(vec![p]))
+    }
+
+    pub fn bytes(&self, i: usize) -> &[u8] {
+        unsafe { std::slice::from_raw_parts(self.0[i].cast(), ILGetSize(Some(self.0[i])) as usize) }
+    }
+
     pub fn datos(&self) -> windows::core::Result<IDataObject> {
         let v: Vec<*const ITEMIDLIST> = self.0.iter().map(|p| p.cast_const()).collect();
         unsafe { SHCreateShellItemArrayFromIDLists(&v)?.BindToHandler(None::<&IBindCtx>, &BHID_DataObject) }

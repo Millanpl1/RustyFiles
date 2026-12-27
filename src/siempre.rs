@@ -239,7 +239,6 @@ pub fn soltar_turno() {
 
 /// `None`: ya esta hecho. Si no, la carpeta con la que abrir la ventana aqui mismo.
 pub fn atender(pedido: Option<OsString>) -> Option<PathBuf> {
-    falsa::traza(&format!("abrir {pedido:?}"));
     let (r, elegir) = match destino(pedido) {
         Destino::DeWindows(q) => { a_windows(&q); return None }
         Destino::Inicio => (crate::sistema::inicio(), false),
@@ -342,14 +341,6 @@ pub fn recibir(carpeta: &Path) -> i32 {
 
 mod falsa {
     use super::*;
-
-    // TEMPORAL: para ver en que orden pregunta Windows.
-    pub fn traza(t: &str) {
-        use std::io::Write;
-        let Some(r) = std::env::var_os("EXPLORADOR_TRAZA") else { return };
-        let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(r) { let _ = f.write_all(format!("{ms} {} {t}\n", std::process::id()).as_bytes()); }
-    }
     use windows::Win32::Foundation::{E_FAIL, E_NOTIMPL, E_POINTER, HWND, LPARAM, RECT, SHANDLE_PTR, VARIANT_BOOL};
     use windows::Win32::System::Com::*;
     use windows::Win32::System::Ole::{IOleWindow_Impl, SafeArrayAccessData, SafeArrayCreateVector, SafeArrayUnaccessData};
@@ -395,7 +386,7 @@ mod falsa {
         fn Application(&self) -> Result<IDispatch> { self.yo() }
         fn Parent(&self) -> Result<IDispatch> { self.yo() }
         fn Container(&self) -> Result<IDispatch> { self.yo() }
-        fn Document(&self) -> Result<IDispatch> { traza("Document"); self.yo() }
+        fn Document(&self) -> Result<IDispatch> { self.yo() }
         fn TopLevelContainer(&self) -> Result<VARIANT_BOOL> { Ok(VARIANT_BOOL(-1)) }
         fn Type(&self) -> Result<BSTR> { Ok("Explorador".into()) }
         fn Left(&self) -> Result<i32> { Ok(0) }
@@ -408,7 +399,7 @@ mod falsa {
         fn SetHeight(&self, _: i32) -> Result<()> { no() }
         fn LocationName(&self) -> Result<BSTR> { Ok(BSTR::new()) }
         fn LocationURL(&self) -> Result<BSTR> { Ok(BSTR::new()) }
-        fn Busy(&self) -> Result<VARIANT_BOOL> { traza("Busy"); falso() }
+        fn Busy(&self) -> Result<VARIANT_BOOL> { falso() }
     }
 
     impl IWebBrowserApp_Impl for Ventana_Impl {
@@ -417,7 +408,7 @@ mod falsa {
         fn PutProperty(&self, _: &BSTR, _: &VARIANT) -> Result<()> { no() }
         fn GetProperty(&self, _: &BSTR) -> Result<VARIANT> { no() }
         fn Name(&self) -> Result<BSTR> { self.Type() }
-        fn HWND(&self) -> Result<SHANDLE_PTR> { traza("HWND"); Ok(SHANDLE_PTR(self.v.0 as isize)) }
+        fn HWND(&self) -> Result<SHANDLE_PTR> { Ok(SHANDLE_PTR(self.v.0 as isize)) }
         fn FullName(&self) -> Result<BSTR> { Ok(std::env::current_exe().unwrap_or_default().to_string_lossy().as_ref().into()) }
         fn Path(&self) -> Result<BSTR> { self.FullName() }
         fn Visible(&self) -> Result<VARIANT_BOOL> { falso() }
@@ -438,28 +429,26 @@ mod falsa {
         /// Se pida lo que se pida, responde ella misma si sabe hacerlo.
         fn QueryService(&self, _: *const GUID, riid: *const GUID, sale: *mut *mut core::ffi::c_void) -> Result<()> {
             if riid.is_null() || sale.is_null() { return Err(E_POINTER.into()); }
-            traza(&format!("QueryService {:?}", unsafe { *riid }));
             unsafe { self.to_interface::<IServiceProvider>().query(riid, sale).ok() }
         }
     }
 
     impl IOleWindow_Impl for Ventana_Impl {
-        fn GetWindow(&self) -> Result<HWND> { traza("GetWindow"); Ok(self.v) }
+        fn GetWindow(&self) -> Result<HWND> { Ok(self.v) }
         fn ContextSensitiveHelp(&self, _: BOOL) -> Result<()> { no() }
     }
 
     impl IShellView_Impl for Ventana_Impl {
         fn TranslateAccelerator(&self, _: *const MSG) -> HRESULT { E_NOTIMPL }
         fn EnableModeless(&self, _: BOOL) -> Result<()> { Ok(()) }
-        fn UIActivate(&self, _: u32) -> Result<()> { traza("UIActivate"); Ok(()) }
+        fn UIActivate(&self, _: u32) -> Result<()> { Ok(()) }
         fn Refresh(&self) -> Result<()> { Ok(()) }
         fn CreateViewWindow(&self, _: Ref<IShellView>, _: *const FOLDERSETTINGS, _: Ref<IShellBrowser>, _: *const RECT) -> Result<HWND> { no() }
         fn DestroyViewWindow(&self) -> Result<()> { Ok(()) }
-        fn GetCurrentInfo(&self) -> Result<FOLDERSETTINGS> { traza("GetCurrentInfo"); Ok(FOLDERSETTINGS::default()) }
+        fn GetCurrentInfo(&self) -> Result<FOLDERSETTINGS> { Ok(FOLDERSETTINGS::default()) }
         fn AddPropertySheetPages(&self, _: u32, _: LPFNSVADDPROPSHEETPAGE, _: LPARAM) -> Result<()> { no() }
         fn SaveViewState(&self) -> Result<()> { Ok(()) }
         fn SelectItem(&self, hijo: *const ITEMIDLIST, como: u32) -> Result<()> {
-            traza(&format!("SelectItem {como:#x}"));
             // Sin archivo, o solo para quitar la eleccion: nada que hacer.
             const ALGO: u32 = (SVSI_SELECT.0 | SVSI_FOCUSED.0 | SVSI_ENSUREVISIBLE.0 | SVSI_EDIT.0) as u32;
             if hijo.is_null() || como & ALGO == 0 { return Ok(()); }
@@ -481,14 +470,13 @@ mod falsa {
     }
 
     /// El identificador de la carpeta metido en una lista de letras, como lo piden.
-    unsafe fn en_lista(id: *const ITEMIDLIST) -> Result<VARIANT> {
+    fn en_lista(id: &[u8]) -> Result<VARIANT> {
         unsafe {
-            let n = ILGetSize(Some(id));
-            let a = SafeArrayCreateVector(VT_UI1, 0, n);
+            let a = SafeArrayCreateVector(VT_UI1, 0, id.len() as u32);
             if a.is_null() { return Err(E_FAIL.into()); }
             let mut p = std::ptr::null_mut();
             SafeArrayAccessData(a, &mut p)?;
-            std::ptr::copy_nonoverlapping(id.cast::<u8>(), p.cast(), n as usize);
+            std::ptr::copy_nonoverlapping(id.as_ptr(), p.cast(), id.len());
             SafeArrayUnaccessData(a)?;
             let mut v = VARIANT::default();
             let d = &mut *v.Anonymous.Anonymous;
@@ -499,40 +487,29 @@ mod falsa {
     }
 
     pub fn esperar(carpeta: &Path) -> Result<()> {
-        traza(&format!("empieza {}", carpeta.display()));
         unsafe {
-            let ids = Rc::new(Pidls::new(&[carpeta.to_path_buf()])?);
+            let mut ids = vec![Rc::new(Pidls::new(&[carpeta.to_path_buf()])?)];
+            // Cada app la busca con un identificador o con el otro: una ventana para cada uno.
+            if let Some(p) = Pidls::antiguo(carpeta).filter(|p| p.bytes(0) != ids[0].bytes(0)) { ids.push(Rc::new(p)); }
             let lista: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?;
-            let v = ayudante::ventana_oculta().ok_or(E_FAIL)?;
             let pedidas = Rc::<RefCell<Vec<PathBuf>>>::default();
-            let ventana: IWebBrowserApp = Ventana { v, carpeta: ids.clone(), pedidas: pedidas.clone() }.into();
-            let (donde, nada) = (en_lista(ids.0[0])?, VARIANT::default());
             let hilo = windows::Win32::System::Threading::GetCurrentThreadId();
-            let modo = std::env::var("EXPLORADOR_MODO").unwrap_or_default();
-            let modo = modo.as_str();
-            let que = if modo == "f" { SWC_EXPLORER } else { SWC_BROWSER };
-            let previa = if modo == "c" { Err(E_FAIL.into()) } else { lista.RegisterPending(hilo as i32, &donde, &nada, que) };
-            if modo == "d" && let Ok(p) = previa { traza(&format!("antes {:?}", lista.OnNavigate(p, &donde))); }
-            let galleta = lista.Register(&ventana.cast::<IDispatch>()?, v.0 as isize as i32, que)?;
-            let nav = lista.OnNavigate(galleta, &donde);
-            if modo == "g" { traza(&format!("creada {:?}", lista.OnCreated(galleta, &ventana.cast::<windows::core::IUnknown>()?))); }
-            if modo == "h" { traza(&format!("activa {:?}", lista.OnActivated(galleta, VARIANT_BOOL(-1)))); }
-            let v2 = ayudante::ventana_oculta().ok_or(E_FAIL)?;
-            let otra: IWebBrowserApp = Ventana { v: v2, carpeta: ids.clone(), pedidas: pedidas.clone() }.into();
-            let mut vez = Instant::now();
-            traza(&format!("anotada pendiente {previa:?} galleta {galleta} navega {nav:?}"));
+            let mut galletas = vec![];
+            for id in ids {
+                let v = ayudante::ventana_oculta().ok_or(E_FAIL)?;
+                let donde = en_lista(id.bytes(0))?;
+                let ventana: IWebBrowserApp = Ventana { v, carpeta: id, pedidas: pedidas.clone() }.into();
+                // Anotada antes de estar, para que cuando Windows avise de ella ya se sepa que carpeta tiene.
+                let previa = lista.RegisterPending(hilo as i32, &donde, &VARIANT::default(), SWC_BROWSER).ok();
+                let galleta = lista.Register(&ventana.cast::<IDispatch>()?, v.0 as isize as i32, SWC_BROWSER)?;
+                let _ = lista.OnNavigate(galleta, &donde);
+                galletas.push(galleta);
+                galletas.extend(previa.filter(|p| *p != galleta));
+            }
 
             let (mut desde, mut espera, mut suma) = (Instant::now(), Duration::from_secs(10), false);
             while desde.elapsed() < espera {
                 ayudante::bombear();
-                if modo == "b" && vez.elapsed() > Duration::from_millis(200) {
-                    vez = Instant::now();
-                    if let Ok(g) = lista.Register(&otra.cast::<IDispatch>()?, v2.0 as isize as i32, que) { let _ = lista.Revoke(g); }
-                }
-                if modo == "e" && vez.elapsed() > Duration::from_millis(200) {
-                    vez = Instant::now();
-                    let _ = lista.OnNavigate(galleta, &donde);
-                }
                 // Quien llama se queda libre enseguida; a la app se le cuenta desde aqui.
                 let nuevas = std::mem::take(&mut *pedidas.borrow_mut());
                 for r in nuevas {
@@ -544,9 +521,7 @@ mod falsa {
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }
-            traza("se retira");
-            let _ = lista.Revoke(galleta);
-            if let Some(p) = previa.ok().filter(|p| *p != galleta) { let _ = lista.Revoke(p); }
+            for g in galletas { let _ = lista.Revoke(g); }
         }
         Ok(())
     }
@@ -563,7 +538,7 @@ mod falsa {
             let v = ayudante::ventana_oculta().ok_or(E_FAIL)?;
             let pedidas = Rc::<RefCell<Vec<PathBuf>>>::default();
             let ventana: IWebBrowserApp = Ventana { v, carpeta: ids.clone(), pedidas: pedidas.clone() }.into();
-            let d = en_lista(ids.0[0])?;
+            let d = en_lista(ids.bytes(0))?;
             assert_eq!(d.Anonymous.Anonymous.vt.0, 0x2011);
             let paso = Pasa(CoMarshalInterThreadInterfaceInStream(&IDispatch::IID, &ventana.cast::<IDispatch>()?)?.into_raw());
             let hilo = std::thread::spawn(move || -> Result<()> {
