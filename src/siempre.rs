@@ -508,14 +508,31 @@ mod falsa {
             let ventana: IWebBrowserApp = Ventana { v, carpeta: ids.clone(), pedidas: pedidas.clone() }.into();
             let (donde, nada) = (en_lista(ids.0[0])?, VARIANT::default());
             let hilo = windows::Win32::System::Threading::GetCurrentThreadId();
-            let previa = lista.RegisterPending(hilo as i32, &donde, &nada, SWC_BROWSER);
-            let galleta = lista.Register(&ventana.cast::<IDispatch>()?, v.0 as isize as i32, SWC_BROWSER)?;
+            let modo = std::env::var("EXPLORADOR_MODO").unwrap_or_default();
+            let modo = modo.as_str();
+            let que = if modo == "f" { SWC_EXPLORER } else { SWC_BROWSER };
+            let previa = if modo == "c" { Err(E_FAIL.into()) } else { lista.RegisterPending(hilo as i32, &donde, &nada, que) };
+            if modo == "d" && let Ok(p) = previa { traza(&format!("antes {:?}", lista.OnNavigate(p, &donde))); }
+            let galleta = lista.Register(&ventana.cast::<IDispatch>()?, v.0 as isize as i32, que)?;
             let nav = lista.OnNavigate(galleta, &donde);
+            if modo == "g" { traza(&format!("creada {:?}", lista.OnCreated(galleta, &ventana.cast::<windows::core::IUnknown>()?))); }
+            if modo == "h" { traza(&format!("activa {:?}", lista.OnActivated(galleta, VARIANT_BOOL(-1)))); }
+            let v2 = ayudante::ventana_oculta().ok_or(E_FAIL)?;
+            let otra: IWebBrowserApp = Ventana { v: v2, carpeta: ids.clone(), pedidas: pedidas.clone() }.into();
+            let mut vez = Instant::now();
             traza(&format!("anotada pendiente {previa:?} galleta {galleta} navega {nav:?}"));
 
             let (mut desde, mut espera, mut suma) = (Instant::now(), Duration::from_secs(10), false);
             while desde.elapsed() < espera {
                 ayudante::bombear();
+                if modo == "b" && vez.elapsed() > Duration::from_millis(200) {
+                    vez = Instant::now();
+                    if let Ok(g) = lista.Register(&otra.cast::<IDispatch>()?, v2.0 as isize as i32, que) { let _ = lista.Revoke(g); }
+                }
+                if modo == "e" && vez.elapsed() > Duration::from_millis(200) {
+                    vez = Instant::now();
+                    let _ = lista.OnNavigate(galleta, &donde);
+                }
                 // Quien llama se queda libre enseguida; a la app se le cuenta desde aqui.
                 let nuevas = std::mem::take(&mut *pedidas.borrow_mut());
                 for r in nuevas {

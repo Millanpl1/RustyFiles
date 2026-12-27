@@ -45,7 +45,8 @@ function Espera([scriptblock]$si, [double]$seg = 15) { $f = (Get-Date).AddSecond
 function Ventana { Get-Process Explorador -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1 }
 function Titulo { $v = Ventana; if ($v) { $v.MainWindowTitle } else { '' } }
 function Cierra { Get-Process Explorador -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 700 }
-function Coloca { $h = (Ventana).MainWindowHandle; [void][U]::MoveWindow($h, 0, 0, 1000, 700, $true); [void][U]::Frente($h); Start-Sleep -Milliseconds 600 }
+function Despeja { Get-Process SystemPropertiesPerformance, UserOOBEBroker, CloudExperienceHostBroker, WWAHost, SearchHost, StartMenuExperienceHost -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
+function Coloca { $h = (Ventana).MainWindowHandle; [void][U]::MoveWindow($h, 0, 0, 1000, 700, $true); if (-not [U]::Frente($h)) { Despeja; Start-Sleep 1; [void][U]::Frente($h) }; Start-Sleep -Milliseconds 600 }
 # Con $x negativo se cuenta desde la derecha.
 function Clic([int]$x, [int]$y) {
   if ($x -lt 0) { $r = New-Object U+R; [void][U]::GetClientRect((Ventana).MainWindowHandle, [ref]$r); $x += $r.D }
@@ -64,7 +65,7 @@ $orden = 'HKCU:\Software\Classes\Folder\shell\open\command'
 $instalada = Join-Path $env:LOCALAPPDATA 'Programs\Explorador\Explorador.exe'
 
 # Lo que trae abierto la maquina, que se queda con el teclado.
-Get-Process SystemPropertiesPerformance, UserOOBEBroker, CloudExperienceHostBroker, WWAHost -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Despeja; Start-Sleep 2
 
 Intenta 'abrir' {
   Start-Process $Exe "`"$c`""
@@ -95,9 +96,9 @@ Intenta 'siempre' {
   Di (@(Get-Process Explorador | Where-Object { $_.MainWindowHandle -ne 0 }).Count -eq 1) 'todo en una sola ventana'
 }
 Intenta 'win+e' {
-  Cierra
+  Cierra; $antes = [U]::Delante()
   [U]::keybd_event(0x5B, 0, 0, 0); [U]::keybd_event(0x45, 0, 0, 0); [U]::keybd_event(0x45, 0, 2, 0); [U]::keybd_event(0x5B, 0, 2, 0)
-  Di (Espera { Ventana } 12) "Win+E la abre: «$(Titulo)»"
+  Di (Espera { Ventana } 12) "Win+E la abre: «$(Titulo)» (antes $antes, ahora $([U]::Delante()))"
 }
 Intenta 'papelera de windows' {
   Cierra; Start-Process 'shell:RecycleBinFolder'

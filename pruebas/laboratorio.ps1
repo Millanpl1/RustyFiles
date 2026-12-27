@@ -1,5 +1,5 @@
 # Para averiguar como se porta Windows por dentro: «Mostrar en carpeta», muchas veces y de varias formas.
-param([string]$Exe)
+param([string]$Exe, [string]$Modo)
 $ErrorActionPreference = 'Continue'
 Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices;
@@ -7,6 +7,20 @@ public static class M {
   [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern IntPtr ILCreateFromPathW(string r);
   [DllImport("shell32.dll")] static extern int SHOpenFolderAndSelectItems(IntPtr c, uint n, IntPtr[] v, uint f);
   public static int Mostrar(string c, string a) { return SHOpenFolderAndSelectItems(ILCreateFromPathW(c), 1, new[] { ILCreateFromPathW(a) }, 0); }
+  [DllImport("shell32.dll")] static extern int ILGetSize(IntPtr p);
+  [ComImport, Guid("85CB6900-4D95-11CF-960C-0080C7F4EE85"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+  public interface IShellWindows {
+    int Count(); [return: MarshalAs(UnmanagedType.IDispatch)] object Item(object i); [return: MarshalAs(UnmanagedType.IUnknown)] object NewEnum();
+    int Register([MarshalAs(UnmanagedType.IDispatch)] object d, int h, int c); int RegisterPending(int t, [In] ref object l, [In] ref object r, int c); void Revoke(int k);
+    void OnNavigate(int k, [In] ref object l); void OnActivated(int k, [MarshalAs(UnmanagedType.VariantBool)] bool a);
+    [PreserveSig] int FindWindowSW([In] ref object l, [In] ref object r, int c, out int h, int o, [MarshalAs(UnmanagedType.IDispatch)] out object d);
+  }
+  public static string Busca(string c, int clase, int como) {
+    var w = (IShellWindows)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39")));
+    var p = ILCreateFromPathW(c); var b = new byte[ILGetSize(p)]; Marshal.Copy(p, b, 0, b.Length);
+    object l = b, r = null, d; int h; int e = w.FindWindowSW(ref l, ref r, clase, out h, como, out d);
+    return "clase " + clase + " como " + como + ": " + e.ToString("x") + " ventana " + h + " objeto " + (d != null) + " de " + w.Count();
+  }
   public static int Solo(string a) { return SHOpenFolderAndSelectItems(ILCreateFromPathW(a), 0, null, 0); }
 }
 '@
@@ -27,22 +41,15 @@ function Prueba($n, $que, [scriptblock]$b) {
   if (Test-Path $env:EXPLORADOR_TRAZA) { Get-Content $env:EXPLORADOR_TRAZA | ForEach-Object { $m, $p, $l = $_ -split ' ', 3; Di "    +$([int64]$m - $cero) [$p] $l" } } else { Di '    sin traza' }
 }
 $una = { param($n) $c = Join-Path $t "c$n"; [M]::Mostrar($c, (Join-Path $c 'uno.txt')) }
+$env:EXPLORADOR_MODO = $Modo
 Cierra
 Prueba 1 'sin ventana' { & $una 1 }
 Prueba 2 'con ella abierta' { & $una 2 }
-Prueba 3 'con ella abierta' { & $una 3 }
-Prueba 3 'la misma' { & $una 3 }
-Start-Sleep 12
-Prueba 4 'tras un rato' { & $una 4 }
 Cierra
-Start-Process (Join-Path $t 'c5'); Start-Sleep 2
-Prueba 6 'recien abierta otra carpeta' { & $una 6 }
+Start-Process $x "--abrir `"$(Join-Path $t 'c3')`""; Start-Sleep 3
+foreach ($c in 0, 1) { foreach ($o in 1, 3) { try { Di "    $([M]::Busca((Join-Path $t 'c3'), $c, $o))" } catch { Di "    $_" } } }
+Prueba 3 'cuando ya esta anotada' { & $una 3 }
 Cierra
-Prueba 7 'sin ventana' { & $una 7 }
-Start-Sleep 12; Cierra
-Prueba 8 'sin ventana' { & $una 8 }
-Prueba 9 'como los navegadores, solo el archivo' { [M]::Solo((Join-Path $t 'c9\uno.txt')) }
-Prueba 10 'con ella abierta' { & $una 10 }
-Cierra
+Prueba 4 'sin ventana' { & $una 4 }
 Remove-Item -Recurse -Force 'HKCU:\Software\Classes\Folder\shell'
-Write-Output "::notice title=mostrar::$($script:o -join '%0A')"
+Write-Output "::notice title=mostrar ${Modo}::$($script:o -join '%0A')"

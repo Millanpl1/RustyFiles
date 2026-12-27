@@ -74,7 +74,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        vez: [1, 2]
+        modo: [a, b, c, d, e, f, g, h]
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -82,4 +82,4 @@ jobs:
       - uses: actions/download-artifact@v5
         with: { name: app, path: app }
       - shell: pwsh
-        run: ./pruebas/laboratorio.ps1 -Exe "$pwd\app\Explorador.exe"
+        run: ./pruebas/laboratorio.ps1 -Exe "$pwd\app\Explorador.exe" -Modo ${{ matrix.modo }}
