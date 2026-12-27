@@ -49,7 +49,7 @@ La app mira al abrir, y cada seis horas, si hay una versión nueva publicada. Si
 Las versiones se publican aquí mismo, en [Releases](https://github.com/Millanpl1/RustyFiles/releases). Para sacar una: se sube el número en `Cargo.toml`, se cuenta lo que trae en `novedades.txt` y se pulsa **Run workflow** en [Actions → publicar](https://github.com/Millanpl1/RustyFiles/actions/workflows/publicar.yml). Se compila sola y se publica con dos archivos, `Explorador.exe` y `version.txt`:
 
 ```
-version=0.4.2
+version=0.4.3
 archivo=Explorador.exe
 tam=11765760
 sha256=…
