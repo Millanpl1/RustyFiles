@@ -88,6 +88,8 @@ component Pestana inherits Rectangle {
     in property <bool> actual;
     in property <bool> sola;
     in property <bool> destino;
+    // Lo que falta para que se abra solo, con algo agarrado encima.
+    in property <float> carga;
     callback elegir();
     callback cerrar();
     callback arrastrada(length);
@@ -113,6 +115,7 @@ component Pestana inherits Rectangle {
         border-radius: 10px; background: root.destino ? Tema.elegido : Tema.encima;
         opacity: root.destino || (pt.has-hover && !root.actual) ? 1 : 0;
         animate opacity { duration: 120ms; }
+        if root.carga > 0 : Rectangle { x: 0; width: parent.width * root.carga; border-radius: 10px; background: Tema.acento.with-alpha(0.35); }
     }
     HorizontalLayout {
         padding-left: 12px; padding-right: 5px; spacing: 7px;
@@ -187,6 +190,8 @@ component Sitio {
     in property <int> i;
     in property <bool> actual;
     in property <bool> destino;
+    // Lo que falta para que se abra solo, con algo agarrado encima.
+    in property <float> carga;
     callback pulsado(bool);
     callback lateral(bool);
     callback menu(length, length);
@@ -214,6 +219,7 @@ component Sitio {
         border-radius: 10px; background: root.destino ? Tema.elegido : Tema.encima; opacity: root.destino || (st.has-hover && !root.actual) ? 1 : 0;
         border-width: root.destino ? 1.5px : 0px; border-color: Tema.acento;
         animate opacity { duration: st.has-hover ? 50ms : 160ms; }
+        if root.carga > 0 : Rectangle { x: 0; width: parent.width * root.carga; border-radius: 10px; background: Tema.acento.with-alpha(0.35); }
     }
     Rectangle {
         x: root.dx - 14px * (1 - root.v);
@@ -435,6 +441,11 @@ export component App inherits Window {
     callback boton-brindis();
     callback soltar(int, int, int, bool, bool);
     callback sacar();
+    // Empieza a arrastrarse lo elegido.
+    callback coger();
+    callback vigilar();
+    pure callback se-abre(int, int) -> bool;
+    callback saltar(int, int, int);
     callback zona-barra();
     callback medida-cambiada();
     callback tapada(bool);
@@ -674,14 +685,48 @@ export component App inherits Window {
     }
     // Sobre que cae lo que se arrastra: una carpeta de la lista, un lugar, una pestana o la lista entera.
     public function apuntar(x: length, y: length, dentro: bool) {
-        root.arr-x = x; root.arr-y = y;
+        root.arr-x = x; root.arr-y = y; root.arr-dentro = dentro; root.raton-y = y - zona.absolute-position.y;
+        if (abs(x - root.salto-x) + abs(y - root.salto-y) > 8px) { root.saltado = false; }
         root.obj-pestana = y < root.alto-barra && x > 12px && x < 12px + root.pestanas.length * root.ancho-pestana ? floor((x - 12px) / root.ancho-pestana) : -1;
         root.obj-lugar = x > 12px && x < root.lat && y > lateral.absolute-position.y && y < lateral.absolute-position.y + lateral.height ? root.lugar-en(y - lateral.absolute-position.y - lugares-vista.content-y) : -1;
         root.obj-lista = x > zona.absolute-position.x && x < zona.absolute-position.x + zona.width && y > zona.absolute-position.y && y < zona.absolute-position.y + zona.height;
         root.obj-fila = root.obj-lista ? root.en-lista(x - zona.absolute-position.x - root.margen, y - zona.absolute-position.y) : -1;
-        if (root.obj-fila >= 0 && (root.filas[root.obj-fila].clase != 0 || (dentro && root.filas[root.obj-fila].elegida))) { root.obj-fila = -1; }
+        if (root.saltado || (root.obj-fila >= 0 && (root.filas[root.obj-fila].clase != 0 || (dentro && root.filas[root.obj-fila].elegida)))) { root.obj-fila = -1; }
     }
-    public function no-apuntar() { root.obj-fila = -1; root.obj-lugar = -1; root.obj-pestana = -1; root.obj-lista = false; root.arrastrando = false; }
+    // La lista se movio debajo del raton.
+    public function reapuntar() { if (root.obj-lista) { root.apuntar(root.arr-x, root.arr-y, root.arr-dentro); } }
+    public function no-apuntar() { root.obj-fila = -1; root.obj-lugar = -1; root.obj-pestana = -1; root.obj-lista = false; root.arrastrando = false; root.suelto = false; root.saltado = false; }
+    public function llevar(x: length, y: length) {
+        root.apuntar(x, y, true);
+        if (x < 0px || y < 0px || x > root.width || y > root.height) { root.no-apuntar(); root.sacar(); }
+    }
+    public function dejar(copiar: bool, mover: bool) {
+        if (root.arrastrando) { root.arrastrando = false; root.soltar(root.obj-fila, root.obj-lugar, root.obj-pestana, copiar, mover); }
+        root.no-apuntar();
+    }
+
+    // Quedarse encima de una pestana, un sitio o una carpeta la abre, para seguir hacia dentro.
+    property <bool> arr-dentro;
+    // Recien abierta, no se apunta a lo que haya quedado debajo del raton hasta que se mueva.
+    property <bool> saltado; property <length> salto-x: -99px; property <length> salto-y;
+    // La fila de la que se agarro ya no esta: el raton lo sigue la ventana entera.
+    out property <bool> suelto;
+    property <int> encima: root.saltado ? -1
+        : root.obj-pestana >= 0 ? (root.obj-pestana != root.pestana ? root.obj-pestana * 3 : -1)
+        : root.obj-lugar >= 0 ? (root.se-abre(-1, root.obj-lugar) ? root.obj-lugar * 3 + 1 : -1)
+        : root.obj-fila >= 0 && root.se-abre(root.obj-fila, -1) ? root.obj-fila * 3 + 2 : -1;
+    property <int> hace;
+    property <int> aguanta: mod(max(0, root.encima), 3) == 0 ? 9 : 17;
+    property <float> carga: root.encima >= 0 ? clamp((root.hace - 2) / (root.aguanta - 2), 0, 1) : 0;
+    animate carga { duration: 60ms; }
+    changed encima => { root.hace = 0; }
+    Timer {
+        interval: 50ms;
+        running: root.encima >= 0;
+        triggered => { root.hace += 1; if (root.hace == root.aguanta) { root.saltar(root.obj-fila, root.obj-lugar, root.obj-pestana); } }
+    }
+    public function saltada() { root.salto-x = root.arr-x; root.salto-y = root.arr-y; root.suelto = root.arrastrando; root.obj-fila = -1; root.saltado = true; }
+    Timer { interval: 40ms; running: root.arrastrando; triggered => { root.vigilar(); } }
     property <length> margen: root.cuadricula ? 6px : 0px;
 
     // Marco para elegir varias desde un hueco. En coordenadas de la lista entera.
@@ -696,10 +741,10 @@ export component App inherits Window {
     property <length> raton-y;
     Timer {
         interval: 16ms;
-        running: (root.marco || (root.arrastrando && root.obj-lista)) && (root.raton-y < 22px || root.raton-y > zona.height - 22px);
+        running: (root.marco || root.obj-lista) && (root.raton-y < 22px || root.raton-y > zona.height - 22px);
         triggered => {
             lista.content-y = clamp(lista.content-y + (root.raton-y < 22px ? 9px : -9px), min(0px, lista.visible-height - root.renglones * root.alto), 0px);
-            if (root.marco) { root.seguir-marco(root.m1x, root.raton-y); }
+            if (root.marco) { root.seguir-marco(root.m1x, root.raton-y); } else { root.reapuntar(); }
         }
     }
 
@@ -716,6 +761,7 @@ export component App inherits Window {
         focus-on-click: false;
         // Se mira aqui antes que en las cajas de texto, para que los atajos sirvan siempre.
         capture-key-pressed(e) => {
+            if (root.arrastrando && e.text == Key.Escape) { root.no-apuntar(); return accept; }
             if (menu.abierto) {
                 if (e.text == Key.DownArrow || e.text == Key.Tab) { menu.mover(1); }
                 else if (e.text == Key.UpArrow || e.text == Key.Backtab) { menu.mover(-1); }
@@ -846,7 +892,7 @@ export component App inherits Window {
                 for p[i] in root.pestanas : Pestana {
                     x: 12px + i * root.ancho-pestana; y: 8px; width: root.ancho-pestana - 4px; height: 34px;
                     animate x { duration: 240ms; easing: spring(0.15); }
-                    nombre: p; actual: i == root.pestana; sola: root.pestanas.length == 1; destino: i == root.obj-pestana;
+                    nombre: p; actual: i == root.pestana; sola: root.pestanas.length == 1; destino: i == root.obj-pestana; carga: self.destino ? root.carga : 0;
                     elegir => { root.cambiar-pestana(i); }
                     cerrar => { root.cerrar-pestana(i); }
                     menu(x, y) => { root.menu-pestana(i, x, y); }
@@ -987,7 +1033,7 @@ export component App inherits Window {
                         for t in root.rotulos : Text { x: 12px; y: t.y; text: t.texto; color: Tema.tenue; font-size: 11px; font-weight: 600; }
                         for l[i] in root.lugares : Sitio {
                             x: 0; y: l.y; width: root.ancho-lateral - 12px;
-                            l: l; i: i; actual: i == root.lugar; destino: i == root.obj-lugar;
+                            l: l; i: i; actual: i == root.lugar; destino: i == root.obj-lugar; carga: self.destino ? root.carga : 0;
                             pulsado(aparte) => { root.ir-lugar(i, aparte); teclas.focus(); }
                             lateral(atras) => { if (atras) { root.atras(); } else { root.adelante(); } }
                             menu(x, y) => { root.menu-lugar(i, x, y); }
@@ -1168,6 +1214,7 @@ export component App inherits Window {
                                                 border-width: self.objetivo ? 1.5px : 0px; border-color: Tema.acento;
                                                 opacity: celda.f.elegida || self.objetivo ? 1 : 0;
                                                 animate opacity { duration: celda.f.elegida || self.objetivo ? 30ms : 200ms; easing: ease-out; }
+                                                if self.objetivo && root.carga > 0 : Rectangle { x: 0; width: parent.width * root.carga; border-radius: parent.border-radius; background: Tema.acento.with-alpha(0.35); }
                                                 if !root.cuadricula : Rectangle {
                                                     x: 0px; width: 3px; height: celda.f.elegida ? 16px : 4px; border-radius: 1.5px;
                                                     background: @linear-gradient(180deg, Tema.acento, Tema.acento2);
@@ -1192,18 +1239,14 @@ export component App inherits Window {
                                                             root.pulsar(celda.i, ev.button == PointerEventButton.right, ev.modifiers.control, ev.modifiers.shift);
                                                         }
                                                     } else if (ev.kind == PointerEventKind.up) {
-                                                        if (self.arrastra) { self.arrastra = false; root.arrastrando = false; root.soltar(root.obj-fila, root.obj-lugar, root.obj-pestana, ev.modifiers.control, ev.modifiers.shift); root.no-apuntar(); }
+                                                        if (self.arrastra) { self.arrastra = false; root.dejar(ev.modifiers.control, ev.modifiers.shift); }
                                                         else if (ev.button == PointerEventButton.right) { root.menu-lista(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
                                                         else if (ev.button == PointerEventButton.left) { root.soltada(celda.i); }
-                                                    } else if (ev.kind == PointerEventKind.cancel) { self.arrastra = false; root.no-apuntar(); }
+                                                    } else if (ev.kind == PointerEventKind.cancel) { self.arrastra = false; if (!root.suelto) { root.no-apuntar(); } }
                                                 }
                                                 moved => {
-                                                    if (self.pressed && !self.arrastra && celda.f.elegida && !root.papelera && abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y) > 9px) { self.arrastra = true; root.arrastrando = true; }
-                                                    if (self.arrastra) {
-                                                        root.raton-y = self.absolute-position.y + self.mouse-y - zona.absolute-position.y;
-                                                        root.apuntar(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, true);
-                                                        if (root.arr-x < 0px || root.arr-y < 0px || root.arr-x > root.width || root.arr-y > root.height) { self.arrastra = false; root.no-apuntar(); root.sacar(); }
-                                                    }
+                                                    if (self.pressed && !self.arrastra && celda.f.elegida && !root.papelera && abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y) > 9px) { self.arrastra = true; root.arrastrando = true; root.coger(); }
+                                                    if (self.arrastra && root.arrastrando) { root.llevar(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
                                                 }
                                                 scroll-event(ev) => { if (ev.modifiers.control && ev.delta-y != 0) { root.cambiar-mosaico(ev.delta-y > 0 ? 1 : -1); return accept; } reject }
                                             }
@@ -1473,6 +1516,13 @@ export component App inherits Window {
                         HorizontalLayout { padding-left: 9px; padding-right: 9px; Text { text: root.memoria; color: Tema.acento; font-size: 11px; font-weight: 600; vertical-alignment: center; } }
                     }
                 }
+            }
+        }
+
+        if root.suelto : TouchArea {
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.move) { root.llevar(self.mouse-x, self.mouse-y); }
+                else if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left) { root.dejar(ev.modifiers.control, ev.modifiers.shift); }
             }
         }
 

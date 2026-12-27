@@ -67,7 +67,8 @@ struct Tarea {
     parte: Option<u8>,
     /// Para pedirle que pare, si sabe hacerlo.
     alto: Option<Arc<AtomicBool>>,
-    cuando: Instant,
+    /// Al terminar quedara algo que deshacer.
+    vuelve: bool,
 }
 
 #[derive(Default)]
@@ -90,16 +91,20 @@ pub struct Estado {
     /// Lo que se pidio deshacer (o rehacer) antes de que acabara lo que estaba en marcha.
     luego: VecDeque<bool>,
     cuenta: u32,
+    /// Lo que se esta arrastrando, y si por el camino se ha abierto otra carpeta.
+    llevando: Vec<PathBuf>,
+    salto: bool,
 }
 
 impl Estado {
-    /// Algo acaba de empezar y esta a punto de terminar.
-    fn recien(&self) -> bool {
-        self.en_marcha.iter().any(|t| t.cuando.elapsed() < PRONTO)
+    /// Aun no se sabe que es lo ultimo que se hizo.
+    fn a_medias(&self) -> bool {
+        self.en_marcha.iter().any(|t| t.vuelve)
     }
 }
 
-const PRONTO: Duration = Duration::from_secs(2);
+/// Lo que se espera por ello antes de decir que no se puede.
+const PACIENCIA: Duration = Duration::from_secs(4);
 
 #[cfg(test)]
 impl Estado {
@@ -260,18 +265,23 @@ pub fn terminar() {
 
 /// Hace `trabajo` en otro hilo, diciendo abajo que esta en marcha, y luego `fin` en la ventana.
 fn aparte<R: Send + 'static>(app: &App, que: String, trabajo: impl FnOnce() -> R + Send + 'static, fin: impl FnOnce(&App, R) + Send + 'static) {
-    tarea(app, que, None, move |_, _| trabajo(), fin);
+    tarea(app, que, None, false, move |_, _| trabajo(), fin);
 }
 
-/// Como `aparte`, pero dice por donde va y se puede parar. `trabajo` recibe (si debe seguir, por donde va).
+/// Como `aparte`, para lo que luego se puede deshacer.
+fn cambio<R: Send + 'static>(app: &App, que: String, trabajo: impl FnOnce() -> R + Send + 'static, fin: impl FnOnce(&App, R) + Send + 'static) {
+    tarea(app, que, None, true, move |_, _| trabajo(), fin);
+}
+
+/// Como `cambio`, pero dice por donde va y se puede parar. `trabajo` recibe (si debe seguir, por donde va).
 fn aparte_con_avance<R: Send + 'static>(app: &App, que: String, trabajo: impl FnOnce(&dyn Fn() -> bool, &dyn Fn(u8)) -> R + Send + 'static, fin: impl FnOnce(&App, R) + Send + 'static) {
-    tarea(app, que, Some(Arc::default()), trabajo, fin);
+    tarea(app, que, Some(Arc::default()), true, trabajo, fin);
 }
 
-fn tarea<R: Send + 'static>(app: &App, texto: String, alto: Option<Arc<AtomicBool>>, trabajo: impl FnOnce(&dyn Fn() -> bool, &dyn Fn(u8)) -> R + Send + 'static, fin: impl FnOnce(&App, R) + Send + 'static) {
+fn tarea<R: Send + 'static>(app: &App, texto: String, alto: Option<Arc<AtomicBool>>, vuelve: bool, trabajo: impl FnOnce(&dyn Fn() -> bool, &dyn Fn(u8)) -> R + Send + 'static, fin: impl FnOnce(&App, R) + Send + 'static) {
     let id = con(|s| {
         s.acciones.cuenta += 1;
-        s.acciones.en_marcha.push(Tarea { id: s.acciones.cuenta, texto, parte: None, alto: alto.clone(), cuando: Instant::now() });
+        s.acciones.en_marcha.push(Tarea { id: s.acciones.cuenta, texto, parte: None, alto: alto.clone(), vuelve });
         s.acciones.cuenta
     });
     // Lo que se acaba en un parpadeo no hace falta anunciarlo.
@@ -296,7 +306,7 @@ fn tarea<R: Send + 'static>(app: &App, texto: String, alto: Option<Arc<AtomicBoo
                 Ok(r) => fin(&app, r),
                 Err(_) => { avisar(&app, "Algo falló y no se pudo terminar"); refrescar(&app, &[], false); }
             }
-            while let Some(rehacer) = con(|s| if s.acciones.recien() { None } else { s.acciones.luego.pop_front() }) { volver(&app, rehacer); }
+            while let Some(rehacer) = con(|s| if s.acciones.a_medias() { None } else { s.acciones.luego.pop_front() }) { volver(&app, rehacer); }
         });
     });
 }
@@ -328,7 +338,7 @@ fn apuntar_vuelta(v: Vuelta) {
 /// Copia o mueve. Los pares se calculan en el otro hilo, porque hay que mirar el disco.
 fn llevar(app: &App, copiar: bool, destino: PathBuf, rutas: Vec<PathBuf>, tras: impl FnOnce() + Send + 'static) {
     let texto = format!("{} {}…", if copiar { "Copiando" } else { "Moviendo" }, cuales(&rutas));
-    aparte(app, texto, move || {
+    cambio(app, texto, move || {
         let mut pares = vec![];
         for r in rutas {
             let Some(n) = r.file_name() else { continue };
@@ -373,7 +383,7 @@ pub fn borrar(app: &App, rutas: Vec<PathBuf>, ya: bool) {
         v.last().and_then(|&u| f.nombre(u + 1).or_else(|| (0..u).rev().find(|i| !v.contains(i)).and_then(|i| f.nombre(i))))
     };
     let n = rutas.clone();
-    aparte(app, format!("Eliminando {}…", cuales(&rutas)), move || {
+    cambio(app, format!("Eliminando {}…", cuales(&rutas)), move || {
         let pares: Vec<_> = rutas.into_iter().map(|r| (r, PathBuf::new())).collect();
         archivos::hacer(if ya { Que::BorrarYa } else { Que::Borrar }, &pares)
     }, move |app, fin| {
@@ -422,7 +432,7 @@ fn toda_la_papelera() -> Vec<PathBuf> {
 fn devolver(app: &App, rutas: Vec<PathBuf>) {
     if rutas.is_empty() { return; }
     let (n, total) = (cuales_eran(&rutas), rutas.len());
-    aparte(app, format!("Restaurando {n}…"), move || papelera::devolver(&rutas), move |app, (quedan, otras, mal)| {
+    cambio(app, format!("Restaurando {n}…"), move || papelera::devolver(&rutas), move |app, (quedan, otras, mal)| {
         con(|s| s.medidas.clear());
         let uno = total == 1;
         match mal {
@@ -531,9 +541,9 @@ fn menu_papelera(app: &App, x: f32, y: f32) {
 /// Deshace lo ultimo, o rehace lo ultimo deshecho. Lo creado y lo borrado van y vuelven de la papelera.
 fn volver(app: &App, rehacer: bool) {
     // Borrar y Ctrl+Z seguidos: se espera a que acabe de borrar, o se desharia lo de antes.
-    if let Some(hasta) = con(|s| s.acciones.recien().then(|| { s.acciones.luego.push_back(rehacer); s.acciones.cuenta })) {
+    if let Some(hasta) = con(|s| s.acciones.a_medias().then(|| { s.acciones.luego.push_back(rehacer); s.acciones.cuenta })) {
         let d = app.as_weak();
-        return Timer::single_shot(PRONTO, move || if let Some(app) = d.upgrade()
+        return Timer::single_shot(PACIENCIA, move || if let Some(app) = d.upgrade()
             && con(|s| { let a = &mut s.acciones; let sigue = !a.luego.is_empty() && a.en_marcha.iter().any(|t| t.id <= hasta); if sigue { a.luego.clear(); } sigue }) {
             avisar(&app, "Espera a que termine lo que está en marcha");
         });
@@ -546,7 +556,7 @@ fn volver(app: &App, rehacer: bool) {
         (archivos::hacer(Que::Borrar, &v.iter().map(|r| (r.clone(), PathBuf::new())).collect::<Vec<_>>()), v)
     };
     let sacar = |v: Vec<PathBuf>| (Fin::Bien, papelera::restaurar(&v));
-    aparte(app, if rehacer { "Rehaciendo…" } else { "Deshaciendo…" }.into(), move || match v {
+    cambio(app, if rehacer { "Rehaciendo…" } else { "Deshaciendo…" }.into(), move || match v {
         Vuelta::Mover(p) => {
             // Solo lo que sigue donde se dejo y cuyo sitio de antes esta libre.
             let total = p.len();
@@ -589,7 +599,7 @@ fn volver(app: &App, rehacer: bool) {
 /// Mete lo elegido en una carpeta nueva y deja escribiendo su nombre.
 fn juntar(app: &App, rutas: Vec<PathBuf>) {
     let Some(d) = rutas.first().and_then(|r| r.parent()).map(Path::to_path_buf) else { return };
-    aparte(app, format!("Juntando {}…", cuales(&rutas)), move || {
+    cambio(app, format!("Juntando {}…", cuales(&rutas)), move || {
         let c = archivos::nueva_carpeta(&d).map_err(|e| explicar_cambio(&e))?;
         let pares: Vec<_> = rutas.into_iter().filter(|r| r.parent() == Some(&d)).filter_map(|r| { let a = c.join(r.file_name()?); Some((r, a)) }).collect();
         let fin = archivos::hacer(Que::Mover, &pares);
@@ -611,7 +621,7 @@ fn juntar(app: &App, rutas: Vec<PathBuf>) {
 
 fn accesos(app: &App, rutas: Vec<PathBuf>) {
     let d = aqui();
-    aparte(app, "Creando el acceso directo…".into(), move || rutas.iter().filter_map(|r| {
+    cambio(app, "Creando el acceso directo…".into(), move || rutas.iter().filter_map(|r| {
         let n = OsString::from(format!("{} - acceso directo.lnk", nombre_de(r).trim_end_matches(':')));
         let a = archivos::libre(&d, &n, false, "");
         sistema::acceso_directo(r, &a).then_some(a)
@@ -624,7 +634,7 @@ fn accesos(app: &App, rutas: Vec<PathBuf>) {
 
 fn huella(app: &App, r: PathBuf) {
     let n = nombre_de(&r);
-    aparte_con_avance(app, format!("Leyendo «{n}»…"), move |vigente, avance| {
+    tarea(app, format!("Leyendo «{n}»…"), Some(Arc::default()), false, move |vigente, avance| {
         let h = crate::actualizar::huella(&r, vigente, avance);
         (h, vigente())
     }, |app, r| match r {
@@ -658,7 +668,7 @@ fn crear(app: &App, carpeta: bool) {
         filtrar(app);
     }
     let d = aqui();
-    aparte(app, "Creando…".into(), move || if carpeta { archivos::nueva_carpeta(&d) } else { archivos::nuevo_archivo(&d) }, |app, r| match r {
+    cambio(app, "Creando…".into(), move || if carpeta { archivos::nueva_carpeta(&d) } else { archivos::nuevo_archivo(&d) }, |app, r| match r {
         Ok(r) => {
             apuntar_vuelta(Vuelta::Quitar(vec![r.clone()]));
             refrescar(app, &[r], true);
@@ -713,7 +723,7 @@ fn renombrado(app: &App, nuevo: &str) {
     let en_serie = v.len() > 1 && nuevo.contains(['*', '?', '>']);
     if !en_serie && let Err(e) = archivos::valido(nuevo) { return avisar(app, e); }
     let nuevo = nuevo.to_owned();
-    aparte(app, "Cambiando el nombre…".into(), move || {
+    cambio(app, "Cambiando el nombre…".into(), move || {
         let ext = |r: &Path| if r.is_dir() { String::new() } else { r.extension().map_or(String::new(), |e| format!(".{}", e.to_string_lossy())) };
         // A varios se les pone el mismo nombre con un numero, y cada uno conserva su extension.
         let base = nuevo.strip_suffix(&ext(&v[0])).filter(|b| !b.is_empty()).unwrap_or(&nuevo).to_owned();
@@ -777,17 +787,37 @@ fn pegar(app: &App) {
     llevar(app, !cortar, aqui(), rutas, move || if cortar { sistema::vaciar_copiado() });
 }
 
+/// La carpeta en la que caeria algo soltado ahi, o la papelera. `lista`: si vale soltar en la carpeta que se ve.
+fn donde_cae(app: &App, (fila, lugar, pestana): (i32, i32, i32), lista: bool) -> Option<PathBuf> {
+    if fila >= 0 { entrada(fila).filter(|p| p.clase == 0).map(|p| p.ruta) }
+    else if lugar >= 0 { con(|s| s.sitios.get(lugar as usize).map(|l| if l.clase == Clase::Papelera { papelera::PAPELERA.into() } else { l.ruta.clone() })) }
+    else if pestana >= 0 { con(|s| s.pestanas.get(pestana as usize).map(|p| p.ruta.clone())) }
+    else { (lista && app.get_obj_lista()).then(aqui) }.filter(|d| d.is_absolute() || papelera::es(d))
+}
+
+/// La carpeta que se abre al quedarse encima de una fila o de un sitio.
+fn hacia_dentro(fila: i32, lugar: i32) -> Option<PathBuf> {
+    let r = if lugar >= 0 { con(|s| s.sitios.get(lugar as usize).map(|l| l.ruta.clone()))? } else { entrada(fila).filter(|p| p.clase == 0)?.ruta };
+    (r.is_absolute() && r != aqui() && con(|s| !s.acciones.llevando.contains(&r))).then_some(r)
+}
+
+/// Lo que se arrastra lleva un rato encima de algo: se abre, y se sigue arrastrando.
+fn abrir_al_paso(app: &App, (fila, lugar, pestana): (i32, i32, i32)) {
+    let r = if pestana >= 0 { None } else if let Some(r) = hacia_dentro(fila, lugar) { Some(r) } else { return };
+    con(|s| s.acciones.salto = true);
+    app.invoke_saltada();
+    // La fila de la que se agarro va a desaparecer: que suelte el raton antes.
+    if app.get_suelto() { app.window().dispatch_event(slint::platform::WindowEvent::PointerExited); }
+    match r {
+        Some(r) => crate::entrar(app, r),
+        None => app.invoke_cambiar_pestana(pestana),
+    }
+}
+
 /// Se soltaron archivos sobre algo. `copiar`: si se pidio a proposito.
 fn soltados(app: &App, rutas: Vec<PathBuf>, sobre: (i32, i32, i32), copiar: Option<bool>, de_fuera: bool) {
-    let (fila, lugar, pestana) = sobre;
-    let mut a_la_papelera = false;
-    let destino = if fila >= 0 { entrada(fila).filter(|p| p.clase == 0).map(|p| p.ruta) }
-        else if lugar >= 0 { con(|s| s.sitios.get(lugar as usize).map(|l| { a_la_papelera = l.clase == Clase::Papelera; l.ruta.clone() })) }
-        else if pestana >= 0 { con(|s| s.pestanas.get(pestana as usize).map(|p| p.ruta.clone())) }
-        else if de_fuera && app.get_obj_lista() || copiar == Some(true) && app.get_obj_lista() { Some(aqui()) }
-        else { None };
-    if a_la_papelera || destino.as_deref().is_some_and(papelera::es) { return borrar(app, rutas, false); }
-    let Some(destino) = destino.filter(|d| d.is_absolute()) else { return };
+    let Some(destino) = donde_cae(app, sobre, de_fuera || copiar == Some(true)) else { return };
+    if papelera::es(&destino) { return borrar(app, rutas, false); }
     // Soltarla sobre si misma no es nada.
     let rutas: Vec<PathBuf> = rutas.into_iter().filter(|r| *r != destino).collect();
     let copiar = copiar.unwrap_or_else(|| rutas.first().is_some_and(|r| !archivos::misma_unidad(r, &destino)));
@@ -1451,21 +1481,32 @@ pub fn conectar(app: &App) {
         None => {}
     });
     let f = enlazar(app, |app, (a, b, c, control, mayus): (i32, i32, i32, bool, bool)| {
-        soltados(app, elegidas(), (a, b, c), if control { Some(true) } else if mayus { Some(false) } else { None }, false)
+        let (v, salto) = con(|s| (std::mem::take(&mut s.acciones.llevando), s.acciones.salto));
+        soltados(app, v, (a, b, c), if control { Some(true) } else if mayus { Some(false) } else { None }, salto)
     });
     app.on_soltar(move |a, b, c, d, e| f((a, b, c, d, e)));
+    al!(app, on_coger, |app, ()| {
+        let v = elegidas();
+        app.set_arr_texto(if v.len() == 1 { filas().elegidas().first().and_then(|&i| filas().con_entrada(i, |e| crate::visible(e.corto()))).unwrap_or_default() } else { format!("{} elementos", v.len()) }.into());
+        con(|s| (s.acciones.llevando, s.acciones.salto, s.al_soltar) = (v, false, None));
+    });
+    app.on_se_abre(|fila, lugar| hacia_dentro(fila, lugar).is_some());
+    let f = enlazar(app, |app, sobre| abrir_al_paso(app, sobre));
+    app.on_saltar(move |a, b, c| f((a, b, c)));
     al!(app, on_sacar, |app, ()| sacar(app));
+    al!(app, on_vigilar, |app, ()| vigilar(app));
 }
 
 /// El raton salio de la ventana arrastrando: que siga hacia la otra app.
 #[cfg(windows)]
 fn sacar(app: &App) {
-    let (v, d) = (elegidas(), app.as_weak());
-    Timer::single_shot(Duration::ZERO, move || {
-        ventana::arrastrar_fuera(&v);
-        let Some(app) = d.upgrade() else { return };
-        // Windows se quedo con el momento de soltar el boton: hay que contarselo a la ventana.
-        app.window().dispatch_event(slint::platform::WindowEvent::PointerReleased { position: Default::default(), button: slint::platform::PointerEventButton::Left });
+    let v = con(|s| s.acciones.llevando.clone());
+    if v.is_empty() { return; }
+    let (d, e) = (app.as_weak(), app.as_weak());
+    ventana::arrastrar_fuera(v, move || if let Some(app) = d.upgrade() {
+        slint::platform::update_timers_and_animations();
+        if app.window().has_active_animations() { app.window().request_redraw(); }
+    }, move || if let Some(app) = e.upgrade() {
         app.window().dispatch_event(slint::platform::WindowEvent::PointerExited);
         app.invoke_no_apuntar();
         refrescar(&app, &[], false);
@@ -1474,6 +1515,33 @@ fn sacar(app: &App) {
 
 #[cfg(not(windows))]
 fn sacar(_: &App) {}
+
+/// Mientras se arrastra: si otra ventana se pone delante (Alt+Tab, la barra de tareas), tambien es salir.
+#[cfg(windows)]
+fn vigilar(app: &App) {
+    if ventana::boton_abajo() {
+        if ventana::ajena() { app.invoke_no_apuntar(); sacar(app); }
+    } else if app.get_suelto() {
+        // Se solto donde no se pudo oir.
+        app.invoke_no_apuntar();
+    }
+}
+
+#[cfg(not(windows))]
+fn vigilar(_: &App) {}
+
+/// Lo que diria Windows junto al raton: si copia o mueve, y a donde.
+#[cfg(windows)]
+fn anunciar(app: &App, copiar: Option<bool>) -> Option<(bool, String)> {
+    let a = donde_cae(app, (app.get_obj_fila(), app.get_obj_lugar(), app.get_obj_pestana()), true)?;
+    let n = nombre_de(&a);
+    if papelera::es(&a) { return Some((false, n)); }
+    con(|s| {
+        let v = &s.acciones.llevando;
+        let copiar = copiar.unwrap_or_else(|| v.first().is_some_and(|r| !archivos::misma_unidad(r, &a)));
+        (copiar || v.iter().any(|r| *r != a && r.parent() != Some(&a))).then_some((copiar, n))
+    })
+}
 
 /// La ventana de Windows no existe hasta que arranca: entonces se le dice que acepte archivos de fuera.
 #[cfg(windows)]
@@ -1628,10 +1696,14 @@ pub fn esperar_ventana(app: &App) -> Timer {
         app.set_maximizada(app.window().is_maximized());
         let d = d.clone();
         ventana::recibir(move |v| {
-            let Some(app) = d.upgrade() else { return };
+            let app = d.upgrade()?;
             let e = app.window().scale_factor();
             match v {
-                ventana::Visita::Encima(x, y) => app.invoke_apuntar(x as f32 / e, y as f32 / e, false),
+                ventana::Visita::Entra(rutas) => con(|s| (s.acciones.llevando, s.acciones.salto) = (rutas, false)),
+                ventana::Visita::Encima(x, y, copiar) => {
+                    app.invoke_apuntar(x as f32 / e, y as f32 / e, false);
+                    return anunciar(&app, copiar);
+                }
                 ventana::Visita::Fuera => app.invoke_no_apuntar(),
                 ventana::Visita::Suelta { x, y, rutas, copiar } => {
                     app.invoke_apuntar(x as f32 / e, y as f32 / e, false);
@@ -1639,6 +1711,7 @@ pub fn esperar_ventana(app: &App) -> Timer {
                     app.invoke_no_apuntar();
                 }
             }
+            None
         });
     });
     t

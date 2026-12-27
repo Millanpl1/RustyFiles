@@ -768,7 +768,6 @@ fn eleccion_cambiada(app: &App) {
     app.set_cuantas(v.len() as i32);
     let que = if v.len() == 1 { "1 elegido".into() } else { format!("{} elegidos", v.len()) };
     app.set_seleccion(if v.is_empty() { "".into() } else if sabida { format!("{que} · {}", tamano(suma)).into() } else { que.into() });
-    app.set_arr_texto(match v.as_slice() { [i] => f.con_entrada(*i, |e| visible(e.corto())).unwrap_or_default(), v => format!("{} elementos", v.len()) }.into());
     elegir::al_elegir(app);
     pedir_previa(app);
 }

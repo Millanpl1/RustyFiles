@@ -172,6 +172,41 @@ Intenta 'navegador' {
   Di (Espera { (& $e).MainWindowTitle -like 'dos.txt*' } 10) "y la pagina lo recibe: «$((& $e).MainWindowTitle)»"
   Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
 }
+# Arrastrar con el raton de verdad. Los puntos, en pixeles de la ventana de la app.
+Add-Type -AssemblyName System.Drawing
+function Punto([int]$x, [int]$y) { $p = New-Object U+P; $p.X = $x; $p.Y = $y; [void][U]::ClientToScreen((Ventana).MainWindowHandle, [ref]$p); $p }
+function Lleva([int]$x, [int]$y, [int]$pasos = 8) {
+  $f = Punto $x $y; $o = [System.Windows.Forms.Cursor]::Position
+  1..$pasos | ForEach-Object { [void][U]::SetCursorPos($o.X + ($f.X - $o.X) * $_ / $pasos, $o.Y + ($f.Y - $o.Y) * $_ / $pasos); [U]::mouse_event(1, 0, 0, 0, 0); Start-Sleep -Milliseconds 30 }
+}
+function Agarra([int]$x, [int]$y) { $p = Punto $x $y; [void][U]::SetCursorPos($p.X, $p.Y); Start-Sleep -Milliseconds 300; [U]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 150; Lleva ($x + 6) ($y - 14) 3 }
+function Suelta { [U]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds 300 }
+function Foto([int]$x, [int]$y, [int]$w, [int]$h) { $p = Punto $x $y; $b = New-Object System.Drawing.Bitmap $w, $h; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($p.X, $p.Y, 0, 0, $b.Size); $g.Dispose(); $b }
+function Cambia($a, $b) { $n = 0; $t = 0; for ($y = 0; $y -lt $a.Height; $y += 3) { for ($x = 0; $x -lt $a.Width; $x += 3) { $t++; if ($a.GetPixel($x, $y) -ne $b.GetPixel($x, $y)) { $n++ } } }; 100 * $n / $t }
+Intenta 'arrastrar' {
+  $d = Join-Path $t 'Arrastre'; New-Item -ItemType Directory -Force "$d\A", "$d\B\Dentro" | Out-Null; 'dos', 'uno' | ForEach-Object { Set-Content "$d\A\$_.txt" $_ }
+  $w = Join-Path $t 'suelta.html'; Set-Content $w '<title>nada</title><body style="height:90vh" ondragover="event.preventDefault()" ondrop="event.preventDefault(); event.dataTransfer.files[0].text().then(t => document.title = `cae ${t.trim()}`)">'
+  Start-Process "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe" "--no-first-run --no-default-browser-check --user-data-dir=`"$t\edge2`" --new-window `"file:///$($w -replace '\\', '/')`""
+  $e = { Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1 }
+  [void](Espera { (& $e).MainWindowTitle -like 'nada*' } 30); Start-Sleep 2; $h = (& $e).MainWindowHandle; [void][U]::MoveWindow($h, 0, 0, 1000, 600, $true)
+  Cierra; Start-Process $instalada "`"$d\A`""; [void](Espera { (Titulo) -like 'A - *' }); Start-Sleep 1; Coloca
+  Teclas '^t'; Start-Sleep 1; Teclas '^l'; Set-Clipboard "$d\B"; Teclas '^v'; Teclas '{ENTER}'; [void](Espera { (Titulo) -like 'B - *' } 5); Clic 90 25
+  $v = (Ventana).MainWindowHandle; [void][U]::MoveWindow($v, 0, 330, 1000, 420, $true); Start-Sleep 1
+  try {
+    Clic 400 140; $antes = Foto 330 2 300 70
+    Agarra 400 140; Lleva 420 20; Lleva 420 -20; Lleva 420 -110; Start-Sleep -Milliseconds 700; $despues = Foto 330 2 300 70; $n = Cambia $antes $despues
+    Di ($n -lt 3) ("arrastrar: al salir por arriba no queda nada pegado en el borde ({0:N1} % distinto)" -f $n)
+    Suelta; Di (Espera { (& $e).MainWindowTitle -like 'cae dos*' } 8) "arrastrar: la pagina recibe el archivo: «$((& $e).MainWindowTitle)»"
+    [void][U]::Frente($v); Start-Sleep -Milliseconds 500
+    Agarra 400 140; Lleva 300 25; $ok = Espera { (Titulo) -like 'B - *' } 4; Di $ok "arrastrar: parado en una pestaña, se abre: «$(Titulo)»"
+    Lleva 400 140; $ok = Espera { (Titulo) -like 'Dentro - *' } 4; Di $ok "arrastrar: y parado en una carpeta, tambien: «$(Titulo)»"
+    Suelta; Di (Espera { (Test-Path "$d\B\Dentro\dos.txt") -and -not (Test-Path "$d\A\dos.txt") } 8) 'arrastrar: suelto ahi, queda ahi'
+    Start-Sleep 1; Agarra 400 140; Lleva 420 -20; Lleva 420 -110; Start-Sleep -Milliseconds 500; Lleva 90 25; $ok = Espera { (Titulo) -like 'A - *' } 4; Di $ok "arrastrar: sale, vuelve a entrar y la pestaña se abre igual: «$(Titulo)»"
+    Lleva 400 260; Suelta; Di (Espera { Test-Path "$d\A\dos.txt" } 8) 'arrastrar: y lo suelta ahi'
+    Start-Sleep 1; Agarra 400 172; Lleva 420 60; [void][U]::Frente($h); Lleva 420 80; Lleva 420 100; Start-Sleep -Milliseconds 500; Suelta
+    Di (Espera { (& $e).MainWindowTitle -like 'cae uno*' } 8) "arrastrar: si otra ventana se pone encima, cae en ella: «$((& $e).MainWindowTitle)»"
+  } finally { Suelta; Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force }
+}
 Intenta 'quitar' {
   Cierra; Start-Process $instalada; [void](Espera { Ventana }); Start-Sleep 2; Coloca
   Siempre 4

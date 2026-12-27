@@ -413,6 +413,95 @@ async fn tranquila(app: &App) {
     hasta("trabajo hecho", || con(|s| s.acciones.libre()) && !app.get_cargando() && !app.get_buscando()).await;
 }
 
+/// Con algo agarrado, quedarse encima de una pestana, una carpeta o un sitio lo abre.
+async fn al_paso(app: &App, t: &Temporal) {
+    let d = t.0.join("Paso");
+    for n in ["A/uno.txt", "A/dos.txt", "B/Dentro/ya.txt", "B/b.txt"] { t.archivo(&format!("Paso/{n}"), n); }
+    let hay = |r: &str| d.join(r).exists();
+    a(app, &d.join("A")).await;
+    let (yo, otra) = (app.get_pestana(), app.get_pestana() + 1);
+    let en_pestana = |i: i32| (12.0 + 210.0 * i as f32 + 80.0, 25.0);
+    app.invoke_poner_elegido(-1);
+    nueva_pestana(app, Some(d.join("B")), true);
+    let agarra = |n: &str| {
+        let y = fila_y(fila(app, n));
+        raton(app, 500.0, y);
+        boton(app, 500.0, y, true, PointerEventButton::Left);
+        raton(app, 505.0, y + 9.0);
+        assert!(app.get_arrastrando() && app.get_arr_texto() == n);
+    };
+    let suelta = |x: f32, y: f32| boton(app, x, y, false, PointerEventButton::Left);
+
+    // De paso no se abre nada; esperando, si, y se sigue llevando lo mismo.
+    agarra("uno.txt");
+    let p = en_pestana(otra);
+    raton(app, p.0, p.1);
+    assert_eq!(app.get_obj_pestana(), otra);
+    dormir(40).await;
+    raton(app, 700.0, 62.0);
+    dormir(40).await;
+    assert!(app.get_pestana() == yo && app.get_obj_pestana() == -1);
+    raton(app, p.0, p.1);
+    hasta("abrir la pestaña", || app.get_pestana() == otra && ruta(app) == d.join("B") && !app.get_cargando()).await;
+    assert!(app.get_arrastrando() && app.get_suelto() && app.get_arr_texto() == "uno.txt");
+    // Y de ahi a una carpeta de dentro.
+    let y = fila_y(fila(app, "Dentro"));
+    raton(app, 520.0, y);
+    assert_eq!(app.get_obj_fila(), fila(app, "Dentro") as i32);
+    hasta("abrir la carpeta", || ruta(app) == d.join("B/Dentro") && !app.get_cargando()).await;
+    assert!(app.get_arrastrando() && app.get_obj_fila() == -1, "lo que quede debajo no cuenta hasta mover el raton");
+    suelta(520.0, y);
+    assert!(!app.get_arrastrando() && !app.get_suelto());
+    tranquila(app).await;
+    assert!(hay("B/Dentro/uno.txt") && !hay("A/uno.txt"));
+    assert_eq!(marcadas(app), ["uno.txt"]);
+    // El raton queda como si nada.
+    clic(app, 500.0, fila_y(fila(app, "ya.txt")), PointerEventButton::Left);
+    assert_eq!(marcadas(app), ["ya.txt"]);
+    teclas(app, &[Key::Control], "z");
+    tranquila(app).await;
+    assert!(!hay("B/Dentro/uno.txt") && hay("A/uno.txt"));
+
+    // Escape lo deja; y volver a la pestana de la que salio y soltarlo ahi no es nada.
+    app.invoke_cambiar_pestana(yo);
+    quieta(app).await;
+    agarra("dos.txt");
+    raton(app, p.0, p.1);
+    teclas(app, &[], Key::Escape);
+    assert!(!app.get_arrastrando());
+    suelta(p.0, p.1);
+    tranquila(app).await;
+    assert!(hay("A/dos.txt") && app.get_pestana() == yo);
+    agarra("dos.txt");
+    raton(app, p.0, p.1);
+    hasta("abrir otra vez", || app.get_pestana() == otra && !app.get_cargando()).await;
+    let q = en_pestana(yo);
+    raton(app, q.0, q.1);
+    hasta("volver", || app.get_pestana() == yo && !app.get_cargando()).await;
+    raton(app, 500.0, 500.0);
+    suelta(500.0, 500.0);
+    tranquila(app).await;
+    assert!(hay("A/dos.txt") && std::fs::read_dir(d.join("A")).unwrap().count() == 2);
+
+    // Un sitio de la izquierda. Suelto en la barra no va a ninguna parte.
+    agarra("dos.txt");
+    let i = con(|s| s.sitios.iter().position(|l| l.ruta == sistema::inicio())).unwrap();
+    let y = con(|s| s.m_lugares.row_data(i).unwrap().y) + 88.0 + 17.0;
+    raton(app, 80.0, y);
+    assert_eq!(app.get_obj_lugar(), i as i32);
+    hasta("abrir el sitio", || ruta(app) == sistema::inicio() && !app.get_cargando()).await;
+    raton(app, 700.0, 62.0);
+    suelta(700.0, 62.0);
+    tranquila(app).await;
+    assert!(hay("A/dos.txt") && !app.get_arrastrando());
+    // Lo mismo con lo que trae otra app.
+    app.invoke_apuntar(p.0, p.1, false);
+    hasta("abrir para otra app", || app.get_pestana() == otra && !app.get_cargando()).await;
+    app.invoke_no_apuntar();
+    app.invoke_cerrar_pestana(otra);
+    quieta(app).await;
+}
+
 async fn clics_rapidos(app: &App, t: &Temporal) {
     app.set_filtro("".into());
     app.invoke_filtrar("".into());
@@ -1860,7 +1949,7 @@ fn la_ventana_entera() {
             $n(&app, &t).await;
             println!("{}: bien, quedan {} pestañas", stringify!($n), app.get_pestanas().row_count());
         })* } }
-        parte!(paseo clics_rapidos cambios buscar_y_medir extras fotos_en_grande de_fuera medidas novedades para_otra paginas);
+        parte!(paseo clics_rapidos al_paso cambios buscar_y_medir extras fotos_en_grande de_fuera medidas novedades para_otra paginas);
         let mut raices = vec![t.0.clone(), t.0.join("Taller"), t.0.join("Fotos"), "/usr/share".into(), "/no/existe".into(), "/".into()];
         if let Some(r) = std::env::var_os("EXPLORADOR_RAROS") {
             raices.extend(["imagenes", "textos", "nombres", "enlaces", "profunda"].map(|n| Path::new(&r).join(n)));

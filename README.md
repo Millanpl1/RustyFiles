@@ -19,6 +19,7 @@ Guarda un solo archivo, `%APPDATA%\Explorador\ajustes.txt`: tema, tamaño de la 
 | Miniaturas | Botón de cuadrícula o Ctrl+2; Ctrl+rueda cambia el tamaño |
 | Comprimir o extraer un ZIP | Clic derecho |
 | Cambiar el ancho de paneles, columnas y pestañas | Arrastra el borde. Dos clics lo devuelven a su sitio |
+| Llevar archivos a otro sitio | Arrástralos. Si te quedas encima de una pestaña, un sitio o una carpeta, se abre para seguir hacia dentro. También desde y hacia otras apps |
 | Elegir columnas, separar en grupos o que una carpeta se vea siempre igual | Clic derecho en los títulos de la lista |
 | Filtrar por tipo, fecha o tamaño | El embudo de la caja de filtrar, o escribe `tipo:foto`, `fecha:hoy`, `>100mb` |
 | Buscar por lo que pone dentro de los archivos | Escribe `dentro:factura`. Mira textos y documentos de Office |

@@ -1,17 +1,20 @@
 //! La ventana de Windows: las pestanas ocupan el sitio de la barra de titulo, sin perder la sombra,
 //! el ajuste a los lados ni los bordes para cambiar el tamano. Y arrastrar archivos desde y hacia otras apps.
 
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering::Relaxed};
-use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, IDataObject, TYMED_HGLOBAL};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, DVASPECT_CONTENT, FORMATETC, IDataObject, STGMEDIUM, TYMED_HGLOBAL};
 use windows::Win32::System::Ole::*;
 use windows::Win32::System::SystemServices::{MK_CONTROL, MK_SHIFT, MODIFIERKEYS_FLAGS};
-use windows::Win32::UI::Shell::{HDROP, SHDoDragDrop};
+use windows::Win32::UI::Shell::{CLSID_DragDropHelper, DROPDESCRIPTION, DROPIMAGE_COPY, DROPIMAGE_INVALID, DROPIMAGE_MOVE, HDROP, IDropTargetHelper, SHDoDragDrop};
 use windows::core::{Ref, implement};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow, GetSystemMetricsForDpi};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -108,6 +111,12 @@ unsafe extern "system" fn proceso(v: HWND, m: u32, w: WPARAM, l: LPARAM, _id: us
                 SetWindowPos(v, std::ptr::null_mut(), s.left, s.top, s.right - s.left, s.bottom - s.top, SWP_NOZORDER | SWP_NOACTIVATE);
                 r
             }
+            SACAR => { sacar(v); 0 }
+            WM_TIMER if w == LATIDO_ID => {
+                let f = LATIDO.with_borrow(|f| f.clone());
+                if let Some(f) = f { f(); }
+                0
+            }
             _ => DefSubclassProc(v, m, w, l),
         }
     }
@@ -131,17 +140,24 @@ pub fn a_pantalla(x: i32, y: i32) -> (i32, i32) {
 // ---------- Arrastrar ----------
 
 /// Lo que pasa con archivos que vienen de fuera. Las coordenadas, en pixeles de la ventana.
+/// `copiar`: si se pidio copiar (Control) o mover (Mayusculas) a proposito.
 pub enum Visita {
-    Encima(i32, i32),
+    Entra(Vec<PathBuf>),
+    Encima(i32, i32, Option<bool>),
     Fuera,
-    /// Si se pidio copiar (Control) o mover (Mayusculas) a proposito.
     Suelta { x: i32, y: i32, rutas: Vec<PathBuf>, copiar: Option<bool> },
 }
 
 #[implement(IDropTarget)]
 struct Destino {
-    avisar: Box<dyn Fn(Visita)>,
-    sirve: std::cell::Cell<bool>,
+    /// Contesta si se copiaria o se moveria, y a donde.
+    avisar: Box<dyn Fn(Visita) -> Option<(bool, String)>>,
+    sirve: Cell<bool>,
+    /// Dibuja encima de la ventana lo que se lleva el raton.
+    dibujo: Option<IDropTargetHelper>,
+    datos: RefCell<Option<IDataObject>>,
+    /// Lo ultimo que se le dijo a Windows que escriba junto al raton.
+    dicho: RefCell<Option<(bool, String)>>,
 }
 
 fn rutas_de(d: &IDataObject) -> Vec<PathBuf> {
@@ -151,6 +167,32 @@ fn rutas_de(d: &IDataObject) -> Vec<PathBuf> {
         let r = crate::sistema::rutas_de_hdrop(HDROP(m.u.hGlobal.0).0);
         ReleaseStgMedium(&mut m);
         r
+    }
+}
+
+/// «Mover a Fotos» junto al raton. Sin nada, vuelve a lo que Windows ponga por su cuenta.
+fn describir(d: &IDataObject, que: Option<&(bool, String)>) -> windows::core::Result<()> {
+    let mut t = DROPDESCRIPTION { r#type: DROPIMAGE_INVALID, ..Default::default() };
+    if let Some((copiar, n)) = que {
+        t.r#type = if *copiar { DROPIMAGE_COPY } else { DROPIMAGE_MOVE };
+        let mut m = [0u16; 260];
+        for (a, b) in m.iter_mut().take(259).zip(if *copiar { "Copiar a %1" } else { "Mover a %1" }.encode_utf16()) { *a = b; }
+        t.szMessage = m;
+        let mut m = [0u16; 260];
+        for (a, b) in m.iter_mut().take(259).zip(n.encode_utf16()) { *a = b; }
+        t.szInsert = m;
+    }
+    unsafe {
+        let n = windows_sys::Win32::System::DataExchange::RegisterClipboardFormatW(windows_sys::w!("DropDescription"));
+        let f = FORMATETC { cfFormat: n as u16, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
+        let h = windows_sys::Win32::System::Memory::GlobalAlloc(windows_sys::Win32::System::Memory::GPTR, size_of::<DROPDESCRIPTION>());
+        if h.is_null() { return Err(windows::core::Error::from_thread()); }
+        // Memoria fija: el puntero es el propio identificador.
+        (h as *mut DROPDESCRIPTION).write_unaligned(t);
+        let mut m = STGMEDIUM { tymed: TYMED_HGLOBAL.0 as u32, ..Default::default() };
+        m.u.hGlobal = windows::Win32::Foundation::HGLOBAL(h);
+        // Si lo acepta, la memoria pasa a ser suya.
+        d.SetData(&f, &m, true).inspect_err(|_| ReleaseStgMedium(&mut m))
     }
 }
 
@@ -165,31 +207,51 @@ impl Destino_Impl {
         (p.x, p.y)
     }
 
-    fn efecto(&self, teclas: MODIFIERKEYS_FLAGS, e: *mut DROPEFFECT) {
-        let quiere = if !self.sirve.get() { DROPEFFECT_NONE } else if pedido(teclas) == Some(true) { DROPEFFECT_COPY } else { DROPEFFECT_MOVE };
+    fn encima(&self, teclas: MODIFIERKEYS_FLAGS, p: &windows::Win32::Foundation::POINTL, e: *mut DROPEFFECT) {
+        let (x, y) = Self::punto(p);
+        let mut que = if self.sirve.get() { (self.avisar)(Visita::Encima(x, y, pedido(teclas))) } else { None };
         unsafe {
             let deja = *e;
-            *e = if deja.contains(quiere) { quiere } else if self.sirve.get() { deja & DROPEFFECT_COPY } else { DROPEFFECT_NONE };
+            *e = match &que {
+                Some((false, _)) if deja.contains(DROPEFFECT_MOVE) => DROPEFFECT_MOVE,
+                Some(_) => deja & DROPEFFECT_COPY,
+                None => DROPEFFECT_NONE,
+            };
+            if *e == DROPEFFECT_NONE { que = None; } else if let Some(q) = &mut que { q.0 = *e == DROPEFFECT_COPY; }
         }
+        if *self.dicho.borrow() != que {
+            if let Some(d) = &*self.datos.borrow() { let _ = describir(d, que.as_ref()); }
+            self.dicho.replace(que);
+        }
+    }
+
+    fn acaba(&self) {
+        if let (Some(d), Some(_)) = (self.datos.take(), self.dicho.take()) { let _ = describir(&d, None); }
     }
 }
 
 impl IDropTarget_Impl for Destino_Impl {
     fn DragEnter(&self, d: Ref<IDataObject>, teclas: MODIFIERKEYS_FLAGS, p: &windows::Win32::Foundation::POINTL, e: *mut DROPEFFECT) -> windows::core::Result<()> {
-        self.sirve.set(d.as_ref().is_some_and(|d| !rutas_de(d).is_empty()));
-        self.DragOver(teclas, p, e)
-    }
-
-    fn DragOver(&self, teclas: MODIFIERKEYS_FLAGS, p: &windows::Win32::Foundation::POINTL, e: *mut DROPEFFECT) -> windows::core::Result<()> {
-        self.efecto(teclas, e);
-        if self.sirve.get() {
-            let (x, y) = Self::punto(p);
-            (self.avisar)(Visita::Encima(x, y));
+        let rutas = d.as_ref().map(rutas_de).unwrap_or_default();
+        self.sirve.set(!rutas.is_empty());
+        if self.sirve.get() { (self.avisar)(Visita::Entra(rutas)); }
+        self.datos.replace(d.cloned());
+        self.encima(teclas, p, e);
+        if let (Some(b), Some(d)) = (&self.dibujo, d.as_ref()) {
+            unsafe { let _ = b.DragEnter(windows::Win32::Foundation::HWND(hwnd()), d, &windows::Win32::Foundation::POINT { x: p.x, y: p.y }, *e); }
         }
         Ok(())
     }
 
+    fn DragOver(&self, teclas: MODIFIERKEYS_FLAGS, p: &windows::Win32::Foundation::POINTL, e: *mut DROPEFFECT) -> windows::core::Result<()> {
+        self.encima(teclas, p, e);
+        if let Some(b) = &self.dibujo { unsafe { let _ = b.DragOver(&windows::Win32::Foundation::POINT { x: p.x, y: p.y }, *e); } }
+        Ok(())
+    }
+
     fn DragLeave(&self) -> windows::core::Result<()> {
+        if let Some(b) = &self.dibujo { unsafe { let _ = b.DragLeave(); } }
+        self.acaba();
         (self.avisar)(Visita::Fuera);
         Ok(())
     }
@@ -198,6 +260,8 @@ impl IDropTarget_Impl for Destino_Impl {
         let rutas = d.as_ref().map(rutas_de).unwrap_or_default();
         // Se dice «copiado» aunque se vaya a mover: moverlo es cosa nuestra, y asi la otra app no borra nada.
         unsafe { *e = if rutas.is_empty() { DROPEFFECT_NONE } else { DROPEFFECT_COPY } };
+        if let (Some(b), Some(d)) = (&self.dibujo, d.as_ref()) { unsafe { let _ = b.Drop(d, &windows::Win32::Foundation::POINT { x: p.x, y: p.y }, *e); } }
+        self.acaba();
         let (x, y) = Self::punto(p);
         (self.avisar)(if rutas.is_empty() { Visita::Fuera } else { Visita::Suelta { x, y, rutas, copiar: pedido(teclas) } });
         Ok(())
@@ -205,24 +269,69 @@ impl IDropTarget_Impl for Destino_Impl {
 }
 
 /// Acepta archivos que se sueltan desde otras apps. Con la ventana ya creada.
-pub fn recibir(avisar: impl Fn(Visita) + 'static) {
+pub fn recibir(avisar: impl Fn(Visita) -> Option<(bool, String)> + 'static) {
     let v = windows::Win32::Foundation::HWND(hwnd());
     if hwnd().is_null() {
         return;
     }
-    let d: IDropTarget = Destino { avisar: Box::new(avisar), sirve: false.into() }.into();
     unsafe {
         let _ = OleInitialize(None);
+        let dibujo = CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER).ok();
+        let d: IDropTarget = Destino { avisar: Box::new(avisar), sirve: Cell::default(), dibujo, datos: RefCell::default(), dicho: RefCell::default() }.into();
         let _ = RevokeDragDrop(v);
         let _ = RegisterDragDrop(v, &d);
     }
 }
 
-/// Lleva archivos a otra app. No vuelve hasta que se sueltan.
-pub fn arrastrar_fuera(rutas: &[PathBuf]) {
-    let r = crate::ayudante::Pidls::new(rutas).and_then(|p| p.datos());
-    if let Ok(d) = r {
-        let v = windows::Win32::Foundation::HWND(hwnd());
-        unsafe { let _ = SHDoDragDrop(Some(v), &d, None::<&IDropSource>, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK); }
+/// El boton con el que se arrastra, que puede estar cambiado para zurdos.
+pub fn boton_abajo() -> bool {
+    unsafe { GetAsyncKeyState(if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON } as i32) < 0 }
+}
+
+/// Lo que hay debajo del raton, o delante, es de otra app.
+pub fn ajena() -> bool {
+    unsafe {
+        let mut p = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut p) != 0 && (GetAncestor(WindowFromPoint(p), GA_ROOT) != hwnd() || GetForegroundWindow() != hwnd())
     }
+}
+
+struct Salida {
+    rutas: Vec<PathBuf>,
+    latido: Rc<dyn Fn()>,
+    fin: Box<dyn FnOnce()>,
+}
+
+thread_local! {
+    static SALIDA: RefCell<Option<Salida>> = const { RefCell::new(None) };
+    static LATIDO: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
+}
+
+const SACAR: u32 = WM_APP + 0x45;
+const LATIDO_ID: usize = 0x4558;
+
+/// Lleva archivos a otra app, y al terminar llama a `fin`. Mientras tanto manda Windows y el bucle de siempre esta parado:
+/// `latido` se llama muchas veces por segundo para que la ventana siga viva. Por eso tampoco se puede empezar aqui, a
+/// mitad de un aviso de la ventana, que ya no recibiria ningun otro: se deja pedido.
+pub fn arrastrar_fuera(rutas: Vec<PathBuf>, latido: impl Fn() + 'static, fin: impl FnOnce() + 'static) {
+    SALIDA.set(Some(Salida { rutas, latido: Rc::new(latido), fin: Box::new(fin) }));
+    unsafe { PostMessageW(hwnd(), SACAR, 0, 0) };
+}
+
+unsafe fn sacar(v: HWND) {
+    let Some(s) = SALIDA.take() else { return };
+    unsafe {
+        // Desde ahora el boton lo escucha Windows: para la ventana, ya se solto.
+        SendMessageW(v, WM_LBUTTONUP, 0, 0);
+        LATIDO.set(Some(s.latido));
+        SetTimer(v, LATIDO_ID, 10, None);
+        let datos = crate::ayudante::Pidls::new(&s.rutas).and_then(|p| p.datos());
+        // Preparar los datos puede tardar. Si ya se solto, no se deja caer donde este ahora el raton.
+        if let (Ok(d), true) = (datos, boton_abajo()) {
+            let _ = SHDoDragDrop(Some(windows::Win32::Foundation::HWND(v)), &d, None::<&IDropSource>, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK);
+        }
+        KillTimer(v, LATIDO_ID);
+    }
+    LATIDO.set(None);
+    (s.fin)();
 }
