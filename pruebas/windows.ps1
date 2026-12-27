@@ -55,7 +55,7 @@ public static class U {
 }
 '@
 $script:lineas = @(); $script:mal = 0
-function Di([bool]$ok, [string]$que) { if (-not $ok) { $que += " [delante: $([U]::Delante())]" }; $script:lineas += $(if ($ok) { 'bien  ' } else { $script:mal++; 'MAL   ' }) + $que; Write-Host $script:lineas[-1] }
+function Di([bool]$ok, [string]$que) { if (-not $ok) { $que += " [delante: $([U]::Delante())] [diario: $((Get-Content (Join-Path ([IO.Path]::GetTempPath()) 'explorador-diario.txt') -Tail 28 -ErrorAction SilentlyContinue) -join ' | ')]" }; $script:lineas += $(if ($ok) { 'bien  ' } else { $script:mal++; 'MAL   ' }) + $que; Write-Host $script:lineas[-1] }
 function Espera([scriptblock]$si, [double]$seg = 15) { $f = (Get-Date).AddSeconds($seg); while ((Get-Date) -lt $f) { if (& $si) { return $true }; Start-Sleep -Milliseconds 150 }; [bool](& $si) }
 function Ventana { Get-Process Explorador -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1 }
 function Titulo { $v = Ventana; if ($v) { $v.MainWindowTitle } else { '' } }
@@ -102,7 +102,7 @@ Intenta 'papelera' {
   # Las ventanas propias de la maquina a veces se ponen delante y se quedan con la tecla.
   [void][U]::Frente((Ventana).MainWindowHandle); Start-Sleep -Milliseconds 500; Teclas '{DOWN}'; Teclas '{DEL}'
   Di (Espera { @(Get-ChildItem $c).Count -eq 2 }) 'Supr manda a la papelera'
-  Teclas '^z'; Di (Espera { @(Get-ChildItem $c).Count -eq 3 }) 'Ctrl+Z lo saca de la papelera'
+  $q = [U]::Delante(); Teclas '^z'; $q += " > $([U]::Delante())"; Di (Espera { @(Get-ChildItem $c).Count -eq 3 }) "Ctrl+Z lo saca de la papelera ($q)"
   Di (-not (Get-ChildItem $c | Where-Object { (Get-Content $_.FullName) -ne $_.BaseName })) 'vuelve con su contenido'
   Teclas '^y'; Di (Espera { @(Get-ChildItem $c).Count -eq 2 }) 'Ctrl+Y lo vuelve a borrar'
   Teclas '^z'; Di (Espera { @(Get-ChildItem $c).Count -eq 3 }) 'y vuelve otra vez'

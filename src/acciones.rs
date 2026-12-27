@@ -388,6 +388,8 @@ pub fn borrar(app: &App, rutas: Vec<PathBuf>, ya: bool) {
         archivos::hacer(if ya { Que::BorrarYa } else { Que::Borrar }, &pares)
     }, move |app, fin| {
         olvidar_medidas(&n);
+        #[cfg(windows)]
+        crate::diario(|| format!("borrado {}", matches!(fin, Fin::Bien)));
         match fin {
             Fin::Bien if ya => avisar(app, &format!("{} {} para siempre", cuales(&n), if n.len() == 1 { "eliminado" } else { "eliminados" })),
             Fin::Bien => {
