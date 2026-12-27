@@ -1287,6 +1287,40 @@ async fn novedades(app: &App, t: &Temporal) {
     app.invoke_ordenar(0);
     assert_eq!(nombres(app), todo);
 
+    // En Descargas lo mas nuevo va arriba del todo, por delante de las carpetas, y las demas siguen como estaban.
+    let fechar = |n: &str, antes: i64| {
+        let t = if antes < 0 { SystemTime::now() + Duration::from_secs(-antes as u64) } else { SystemTime::now() - Duration::from_secs(antes as u64) };
+        std::fs::File::open(d.join(n)).unwrap().set_modified(t).unwrap();
+    };
+    fechar("tres.jpg", -9);
+    fechar("Otra", 200_000);
+    con(|s| s.descargas = Some(Some(d.clone())));
+    a(app, &d.join("Otra")).await;
+    a(app, &d).await;
+    assert_eq!((app.get_orden(), app.get_baja(), nombres(app)[0].as_str(), nombres(app).last().unwrap().as_str()), (1, true, "tres.jpg", "Otra"));
+    assert_eq!(app.get_filas().row_data(0).unwrap().titulo, "Hoy");
+    t.archivo("Nuevo/atun.jpg", "x");
+    fechar("atun.jpg", -20);
+    app.invoke_recargar();
+    quieta(app).await;
+    assert_eq!(nombres(app)[0], "atun.jpg");
+    a(app, &d.join("Otra")).await;
+    assert_eq!((app.get_orden(), app.get_baja()), (0, false));
+    // Si ahi se prefiere otro orden, se respeta.
+    a(app, &d).await;
+    app.invoke_ordenar(2);
+    a(app, &d.join("Otra")).await;
+    assert_eq!(app.get_orden(), 0);
+    a(app, &d).await;
+    assert_eq!(app.get_orden(), 2);
+    con(|s| { s.descargas = Some(None); s.ajustes.vistas.clear(); });
+    std::fs::remove_file(d.join("atun.jpg")).unwrap();
+    fechar("tres.jpg", 9);
+    fechar("Otra", 9);
+    a(app, &d.join("Otra")).await;
+    a(app, &d).await;
+    assert_eq!(nombres(app), todo);
+
     // Lo ultimo que cambio, desde la barra de la izquierda y desde la carpeta.
     std::fs::File::options().write(true).open(d.join("Otra/z/w.txt")).unwrap().set_modified(SystemTime::now() + Duration::from_secs(5)).unwrap();
     hacer(app, 39, Sobre::Carpeta);

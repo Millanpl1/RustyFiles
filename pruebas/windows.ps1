@@ -37,6 +37,8 @@ function Clic([int]$x, [int]$y) {
   [void][U]::SetCursorPos($p.X, $p.Y); Start-Sleep -Milliseconds 250; [U]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 40; [U]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds 500
 }
 function Teclas([string]$t) { [System.Windows.Forms.SendKeys]::SendWait($t); Start-Sleep -Milliseconds 350 }
+# «Usar siempre esta app»: la antepenultima del menu «⋯».
+function Siempre { Clic -28 68; 1..3 | ForEach-Object { Teclas '{UP}' }; Teclas '{ENTER}' }
 function Intenta([string]$que, [scriptblock]$b) { try { & $b } catch { Di $false "${que}: $_" } }
 
 $t = Join-Path $env:RUNNER_TEMP 'banco'; $c = Join-Path $t 'Caja ñ'
@@ -62,7 +64,7 @@ Intenta 'papelera' {
   Teclas '^z'; Di (Espera { @(Get-ChildItem $c).Count -eq 3 }) 'y vuelve otra vez'
 }
 Intenta 'siempre' {
-  Clic -28 68; Teclas '{UP}'; Teclas '{UP}'; Teclas '{ENTER}'
+  Siempre
   Di (Espera { (Test-Path $orden) -and (Test-Path $instalada) }) 'usar siempre esta app: queda anotada e instalada'
   Start-Sleep 3; Cierra
   Start-Process (Join-Path $t 'Otra')
@@ -84,7 +86,7 @@ Intenta 'papelera de windows' {
 }
 Intenta 'quitar' {
   Cierra; Start-Process $instalada; [void](Espera { Ventana }); Start-Sleep 2; Coloca
-  Clic -28 68; Teclas '{UP}'; Teclas '{UP}'; Teclas '{ENTER}'
+  Siempre
   Di (Espera { -not (Test-Path $orden) }) 'al desactivarla, el registro queda como estaba'
 }
 Cierra

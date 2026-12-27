@@ -579,7 +579,8 @@ mod pruebas {
         let r = std::env::temp_dir().join(format!("explorador-siempre-{n}-{}", std::process::id()));
         std::fs::create_dir_all(&r).unwrap();
         // Sin nombres cortos («RUNNER~1»): Windows contesta con los largos.
-        crate::limpia(&r.canonicalize().unwrap())
+        let l = r.canonicalize().unwrap();
+        l.to_str().and_then(|l| l.strip_prefix(r"\\?\")).map_or(l.clone(), PathBuf::from)
     }
 
     #[test]

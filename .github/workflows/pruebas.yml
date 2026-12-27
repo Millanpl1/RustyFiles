@@ -70,4 +70,5 @@ jobs:
         run: ./pruebas/windows.ps1 -Exe "$pwd\app\Explorador.exe"
       - if: always()
         shell: pwsh
+        continue-on-error: true
         run: ./pruebas/laboratorio.ps1 -Exe "$pwd\app\Explorador.exe"

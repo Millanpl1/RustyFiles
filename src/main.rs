@@ -262,6 +262,8 @@ struct Estado {
     general: Option<Vista>,
     /// Lo que se va proponiendo con Tab al escribir la ruta, y por cual va.
     propuestas: (Vec<String>, usize),
+    /// La carpeta de Descargas, cuando ya se ha preguntado por ella.
+    descargas: Option<Option<PathBuf>>,
     /// La lectura que esta en camino: de que carpeta y que hacer cuando llegue.
     pendiente: Option<(PathBuf, Llegada)>,
     hondo: bool,
@@ -388,9 +390,15 @@ fn poner_vista(s: &mut Estado, v: Vista) {
     if let Some(p) = &mut s.pesos { *p = o } else { s.orden = o }
 }
 
+fn es_descargas(s: &mut Estado) -> bool {
+    s.descargas.get_or_insert_with(sistema::descargas).as_ref() == Some(&s.leida)
+}
+
 /// Al llegar a una carpeta: la suya si la tiene, y si no la de todas.
 fn su_vista(s: &mut Estado) {
-    let suya = s.ajustes.vistas.iter().find(|v| v.0 == s.leida).map(|v| v.1);
+    let suya = s.ajustes.vistas.iter().find(|v| v.0 == s.leida).map(|v| v.1)
+        // En Descargas se va a buscar lo que se acaba de bajar.
+        .or_else(|| es_descargas(s).then(|| Vista { columna: 1, baja: true, ..s.general.unwrap_or_else(|| vista_de(s)) }));
     match (suya, s.general) {
         (Some(v), g) => {
             if g.is_none() { s.general = Some(vista_de(s)); }
@@ -409,6 +417,7 @@ fn anotar_vista(s: &mut Estado) {
     if s.general.is_none() { return; }
     let v = vista_de(s);
     if let Some(x) = s.ajustes.vistas.iter_mut().find(|x| x.0 == s.leida) { x.1 = v; }
+    else if es_descargas(s) { let r = s.leida.clone(); s.ajustes.vistas.push((r, v)); }
 }
 
 fn recordar_vista(app: &App) {
@@ -606,7 +615,7 @@ fn mostrar(app: &App, como: Llegada) {
         s.filas = Rc::new(Filas {
             carpeta: s.leida.clone(), todo, vista: vista.into(), marcadas: marcadas.into(), cortadas: s.acciones.cortadas.clone(),
             con_minis: s.ajustes.cuadricula && s.pesos.is_none() && s.mirada.is_none(), con_pesos,
-            con_ext: s.ajustes.extensiones, grupos: (s.ajustes.grupos || s.mirada == Some(Mirada::Recientes)).then_some((orden.columna, hoy)),
+            con_ext: s.ajustes.extensiones, grupos: (s.ajustes.grupos || matches!(orden.columna, 1 | 4) && s.descargas.as_ref().is_some_and(|d| d.as_ref() == Some(&s.leida)) || s.mirada == Some(Mirada::Recientes)).then_some((orden.columna, hoy)),
             mayor: mayor.into(), aviso: ModelNotify::default(),
         });
         app.set_orden(orden.columna);
@@ -1690,6 +1699,7 @@ fn construir(ruta: PathBuf, a: Ajustes) -> Result<App, slint::PlatformError> {
         ajustes: a,
         general: None,
         propuestas: Default::default(),
+        descargas: None,
         pendiente: None,
         hondo: false,
         pesos: None,

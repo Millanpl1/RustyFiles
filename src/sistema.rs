@@ -120,6 +120,10 @@ mod imp {
         carpeta(&FOLDERID_Profile).unwrap_or_else(|| PathBuf::from("C:\\"))
     }
 
+    pub fn descargas() -> Option<PathBuf> {
+        carpeta(&FOLDERID_Downloads)
+    }
+
     /// Cambia al conectar o quitar una unidad.
     pub fn discos() -> u32 {
         unsafe { GetLogicalDrives() }
@@ -403,6 +407,10 @@ mod imp {
 
     pub fn inicio() -> PathBuf {
         std::env::var_os("HOME").map_or_else(|| "/".into(), PathBuf::from)
+    }
+
+    pub fn descargas() -> Option<PathBuf> {
+        Some(inicio().join("Descargas"))
     }
 
     pub fn sitios() -> Vec<Sitio> {

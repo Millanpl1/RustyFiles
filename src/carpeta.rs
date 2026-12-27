@@ -274,7 +274,8 @@ pub fn vista(v: &[Entrada], filtro: &Filtro, ocultos: bool, orden: Orden, mezcla
             _ => por_nombre(a, b),
         };
         let o = if orden.baja { o.reverse() } else { o };
-        if mezcla { o } else { b.dir.cmp(&a.dir).then(o) }.then_with(|| por_nombre(a, b))
+        // Por fecha, lo mas nuevo va arriba sea carpeta o archivo: si no, lo recien descargado queda debajo de todas las carpetas.
+        if mezcla || matches!(orden.columna, 1 | 4) { o } else { b.dir.cmp(&a.dir).then(o) }.then_with(|| por_nombre(a, b))
     });
     r.shrink_to_fit();
     r
