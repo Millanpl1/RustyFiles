@@ -57,13 +57,21 @@ function Titulo { $v = Ventana; if ($v) { $v.MainWindowTitle } else { '' } }
 function Cierra { Get-Process Explorador -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 700 }
 function Despeja { Get-Process SystemPropertiesPerformance, UserOOBEBroker, CloudExperienceHostBroker, WWAHost, SearchHost, StartMenuExperienceHost -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
 function Coloca { $h = (Ventana).MainWindowHandle; [void][U]::MoveWindow($h, 0, 0, 1000, 700, $true); if (-not [U]::Frente($h)) { Despeja; Start-Sleep 1; [void][U]::Frente($h) }; Start-Sleep -Milliseconds 600 }
+# La maquina con ARM abre a ratos una consola suya que se queda con el teclado y el raton: esa, y solo esa, se cierra.
+function Intrusa {
+  if ([U]::Delante() -notlike 'CASCADIA_HOSTING_WINDOW_CLASS*wsl.exe*') { return }
+  Get-Process WindowsTerminal, wsl -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  $script:lineas += 'nota  se cerro una consola de la maquina que estaba delante'; Start-Sleep -Milliseconds 500
+  $v = Ventana; if ($v) { [void][U]::Frente($v.MainWindowHandle) }
+}
 # Con $x negativo se cuenta desde la derecha.
 function Clic([int]$x, [int]$y) {
+  Intrusa
   if ($x -lt 0) { $r = New-Object U+R; [void][U]::GetClientRect((Ventana).MainWindowHandle, [ref]$r); $x += $r.D }
   $p = New-Object U+P; $p.X = $x; $p.Y = $y; [void][U]::ClientToScreen((Ventana).MainWindowHandle, [ref]$p)
   [void][U]::SetCursorPos($p.X, $p.Y); Start-Sleep -Milliseconds 250; [U]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 40; [U]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds 500
 }
-function Teclas([string]$t) { [System.Windows.Forms.SendKeys]::SendWait($t); Start-Sleep -Milliseconds 350 }
+function Teclas([string]$t) { Intrusa; [System.Windows.Forms.SendKeys]::SendWait($t); Start-Sleep -Milliseconds 350 }
 # «Usar siempre esta app»: la antepenultima del menu «⋯», y una mas arriba si ya lo es.
 function Siempre([int]$sube = 3) { Clic -28 68; 1..$sube | ForEach-Object { Teclas '{UP}' }; Teclas '{ENTER}' }
 function Intenta([string]$que, [scriptblock]$b) { try { & $b } catch { Di $false "${que}: $_" } }
