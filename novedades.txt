@@ -2,3 +2,5 @@ Cuando otra app pide un archivo, sale esta ventana y no la de Windows
 La papelera se abre aquí: restaurar, eliminar y vaciar
 Este equipo: todos los discos juntos
 En Descargas, lo más nuevo siempre arriba
+«Mostrar en carpeta» de los navegadores deja marcado el archivo
+Ctrl+Z hace caso aunque lo pulses nada más borrar

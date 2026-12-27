@@ -636,6 +636,22 @@ async fn cambios(app: &App, t: &Temporal) {
     tranquila(app).await;
     assert!(hay("uno.txt") && !hay("Caja/uno.txt"));
 
+    // Eliminar y deshacer seguidos, sin esperar: vuelve lo eliminado y no se toca lo de antes.
+    let todo = nombres(app);
+    clic(app, 500.0, fila_y(fila(app, "uno.txt")), PointerEventButton::Left);
+    teclas(app, &[], Key::Delete);
+    teclas(app, &[Key::Control], "z");
+    tranquila(app).await;
+    assert_eq!(nombres(app), todo);
+    teclas(app, &[Key::Control], "y");
+    teclas(app, &[Key::Control], "z");
+    teclas(app, &[Key::Control], "y");
+    tranquila(app).await;
+    assert!(!hay("uno.txt"));
+    teclas(app, &[Key::Control], "z");
+    tranquila(app).await;
+    assert_eq!(nombres(app), todo);
+
     // Eliminar va a la papelera; con Mayusculas pregunta antes.
     clic(app, 500.0, fila_y(fila(app, "uno - copia (2).txt")), PointerEventButton::Left);
     teclas(app, &[], Key::Delete);

@@ -86,8 +86,9 @@ Intenta 'papelera' {
   Teclas '^z'; Di (Espera { @(Get-ChildItem $c).Count -eq 3 }) 'y vuelve otra vez'
 }
 Intenta 'siempre' {
-  Siempre
-  Di (Espera { (Test-Path $orden) -and (Test-Path $instalada) }) 'usar siempre esta app: queda anotada e instalada'
+  $n = 0; $ok = $false
+  while (-not $ok -and $n -lt 3) { $n++; Coloca; Siempre; $ok = Espera { (Test-Path $orden) -and (Test-Path $instalada) } 15; if (-not $ok) { Write-Host "delante: $([U]::Delante())"; Coloca; Teclas '{ESC}' } }
+  Di $ok "usar siempre esta app: queda anotada e instalada (a la $n, delante $([U]::Delante()))"
   Start-Sleep 3; Cierra
   Start-Process (Join-Path $t 'Otra')
   Di (Espera { (Titulo) -like 'Otra*' }) "Windows abre una carpeta con ella: «$(Titulo)»"

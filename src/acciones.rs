@@ -3,6 +3,7 @@
 use super::*;
 use crate::archivos::{Fin, Que};
 use crate::sistema::Clase;
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -66,6 +67,7 @@ struct Tarea {
     parte: Option<u8>,
     /// Para pedirle que pare, si sabe hacerlo.
     alto: Option<Arc<AtomicBool>>,
+    cuando: Instant,
 }
 
 #[derive(Default)]
@@ -85,13 +87,24 @@ pub struct Estado {
     por_confirmar: Pendiente,
     renombrando: Vec<PathBuf>,
     en_marcha: Vec<Tarea>,
+    /// Lo que se pidio deshacer (o rehacer) antes de que acabara lo que estaba en marcha.
+    luego: VecDeque<bool>,
     cuenta: u32,
 }
+
+impl Estado {
+    /// Algo acaba de empezar y esta a punto de terminar.
+    fn recien(&self) -> bool {
+        self.en_marcha.iter().any(|t| t.cuando.elapsed() < PRONTO)
+    }
+}
+
+const PRONTO: Duration = Duration::from_secs(2);
 
 #[cfg(test)]
 impl Estado {
     pub fn libre(&self) -> bool {
-        self.en_marcha.is_empty()
+        self.en_marcha.is_empty() && self.luego.is_empty()
     }
 }
 
@@ -258,7 +271,7 @@ fn aparte_con_avance<R: Send + 'static>(app: &App, que: String, trabajo: impl Fn
 fn tarea<R: Send + 'static>(app: &App, texto: String, alto: Option<Arc<AtomicBool>>, trabajo: impl FnOnce(&dyn Fn() -> bool, &dyn Fn(u8)) -> R + Send + 'static, fin: impl FnOnce(&App, R) + Send + 'static) {
     let id = con(|s| {
         s.acciones.cuenta += 1;
-        s.acciones.en_marcha.push(Tarea { id: s.acciones.cuenta, texto, parte: None, alto: alto.clone() });
+        s.acciones.en_marcha.push(Tarea { id: s.acciones.cuenta, texto, parte: None, alto: alto.clone(), cuando: Instant::now() });
         s.acciones.cuenta
     });
     // Lo que se acaba en un parpadeo no hace falta anunciarlo.
@@ -283,6 +296,7 @@ fn tarea<R: Send + 'static>(app: &App, texto: String, alto: Option<Arc<AtomicBoo
                 Ok(r) => fin(&app, r),
                 Err(_) => { avisar(&app, "Algo falló y no se pudo terminar"); refrescar(&app, &[], false); }
             }
+            while let Some(rehacer) = con(|s| if s.acciones.recien() { None } else { s.acciones.luego.pop_front() }) { volver(&app, rehacer); }
         });
     });
 }
@@ -516,6 +530,14 @@ fn menu_papelera(app: &App, x: f32, y: f32) {
 
 /// Deshace lo ultimo, o rehace lo ultimo deshecho. Lo creado y lo borrado van y vuelven de la papelera.
 fn volver(app: &App, rehacer: bool) {
+    // Borrar y Ctrl+Z seguidos: se espera a que acabe de borrar, o se desharia lo de antes.
+    if let Some(hasta) = con(|s| s.acciones.recien().then(|| { s.acciones.luego.push_back(rehacer); s.acciones.cuenta })) {
+        let d = app.as_weak();
+        return Timer::single_shot(PRONTO, move || if let Some(app) = d.upgrade()
+            && con(|s| { let a = &mut s.acciones; let sigue = !a.luego.is_empty() && a.en_marcha.iter().any(|t| t.id <= hasta); if sigue { a.luego.clear(); } sigue }) {
+            avisar(&app, "Espera a que termine lo que está en marcha");
+        });
+    }
     let Some(v) = con(|s| if rehacer { s.acciones.rehacer.pop() } else { s.acciones.vueltas.pop() }) else {
         return avisar(app, if rehacer { "No hay nada que rehacer" } else { "No hay nada que deshacer" });
     };
