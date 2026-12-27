@@ -1,0 +1,101 @@
+import { Palette } from "std-widgets.slint";
+
+// Colores. Al cambiar de tema pasan de uno a otro poco a poco.
+export global Tema {
+    out property <bool> oscuro: Palette.color-scheme == ColorScheme.dark;
+    // De 0 (claro) a 1 (oscuro). La ventana lo anima: un global no puede.
+    in-out property <float> noche: oscuro ? 1 : 0;
+    out property <color> fondo: #0f1116.mix(#eceff5, noche);
+    out property <color> panel: #181b22.mix(#ffffff, noche);
+    out property <color> alto: #222732.mix(#f2f5fa, noche);
+    out property <color> linea: #272c37.mix(#dde2ec, noche);
+    out property <color> texto: #edf0f6.mix(#171a21, noche);
+    out property <color> tenue: #939bad.mix(#5d6577, noche);
+    out property <color> encima: #232833.mix(#eef2f9, noche);
+    out property <color> elegido: #22395c.mix(#d9e7ff, noche);
+    out property <color> acento: #69a8ff.mix(#2563d9, noche);
+    out property <color> acento2: #3fd6c0.mix(#0fa58e, noche);
+    out property <color> error: #ff9a8c.mix(#b3261e, noche);
+
+    public function alternar() {
+        Palette.color-scheme = oscuro ? ColorScheme.light : ColorScheme.dark;
+    }
+}
+
+// Los iconos se dibujan una vez en Rust (src/iconos.rs), al tamano exacto de la pantalla.
+export global Iconos {
+    in property <[image]> lista;
+    // Carpeta y clases de archivo en grande, para la cuadricula.
+    in property <[image]> grandes;
+    out property <int> atras: 0;
+    out property <int> adelante: 1;
+    out property <int> arriba: 2;
+    out property <int> mas: 3;
+    out property <int> cerrar: 4;
+    out property <int> buscar: 5;
+    out property <int> ojo: 6;
+    out property <int> luna: 7;
+    out property <int> sol: 8;
+    out property <int> panel: 9;
+    out property <int> flecha: 10;
+    out property <int> aviso: 11;
+    out property <int> vacio: 12;
+    // 13 a 22: lugares. Desde 23: clases de archivo.
+    out property <int> clases: 23;
+    out property <int> minimizar: 32;
+    out property <int> maximizar: 33;
+    out property <int> restaurar: 34;
+    out property <int> cuadricula: 35;
+    out property <int> filas: 36;
+    out property <int> barras: 37;
+    out property <int> puntos: 38;
+    out property <int> copiar: 39;
+    out property <int> cortar: 40;
+    out property <int> pegar: 41;
+    out property <int> lapiz: 42;
+    out property <int> papelera: 43;
+    out property <int> carpeta-mas: 44;
+    out property <int> archivo-mas: 45;
+    out property <int> fuera: 46;
+    out property <int> fijar: 47;
+    out property <int> terminal: 48;
+    out property <int> info: 49;
+    out property <int> girar: 50;
+    out property <int> ajustar: 51;
+    out property <int> deshacer: 52;
+    out property <int> subcarpetas: 53;
+    out property <int> pestana: 54;
+    out property <int> visto: 55;
+    out property <int> recargar: 56;
+    out property <int> completa: 57;
+    out property <int> acercar: 58;
+    out property <int> zip: 59;
+    out property <int> extraer: 60;
+    out property <int> pesados: 61;
+    out property <int> repetidos: 62;
+    out property <int> teclado: 63;
+    out property <int> reloj: 65;
+    out property <int> embudo: 68;
+    out property <int> hay-mas: 69;
+    // Doce seguidos: recargar dando la vuelta.
+    out property <int> giro: 70;
+}
+
+// El globito con el nombre del boton que esta bajo el raton. Lo dibuja la ventana, encima de todo.
+export global Pista {
+    out property <string> texto;
+    out property <length> x;
+    out property <length> y;
+    public function entra(t: string, x: length, y: length) { root.x = x; root.y = y; root.texto = t; }
+    // Solo si sigue siendo la suya: al pasar de un boton a otro, el nuevo puede avisar antes.
+    public function sale(t: string) { if (root.texto == t) { root.texto = ""; } }
+}
+
+export global Mov {
+    // Frena al llegar.
+    public pure function sale(t: float) -> float { return 1 - (1 - t) * (1 - t) * (1 - t); }
+    // Avance propio de la fila k dentro de una entrada escalonada.
+    public pure function turno(avance: float, k: float) -> float {
+        return clamp((avance - clamp(k, 0, 18) * 0.022) / 0.6, 0, 1);
+    }
+}

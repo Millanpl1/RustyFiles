@@ -1,0 +1,248 @@
+import { Tema, Iconos, Mov, Pista } from "tema.slint";
+
+export component Icono inherits Image {
+    in property <int> n;
+    in property <color> tinte: transparent;
+    width: 20px; height: 20px;
+    source: Iconos.lista[n];
+    colorize: tinte;
+    accessible-role: none;
+}
+
+// Boton de icono: el fondo aparece, el icono se encoge al pulsar y rebota al soltar.
+export component Boton {
+    in property <int> icono;
+    in property <string> nombre;
+    in property <string> atajo;
+    in property <bool> activo: true;
+    in property <bool> marcado;
+    in property <length> empuje-x;
+    in property <length> empuje-y;
+    // El primero de doce dibujos: al pulsar da una vuelta.
+    in property <int> giro: -1;
+    callback pulsado();
+    // Con el boton derecho.
+    callback otro(length, length);
+    property <float> vuelta: 1;
+    property <duration> v-ms: 0ms;
+    animate vuelta { duration: v-ms; easing: ease-out; }
+    public function girar() { root.v-ms = 0ms; root.vuelta = 0; root.v-ms = 620ms; root.vuelta = 1; }
+    width: 34px; height: 34px;
+    accessible-role: button;
+    accessible-label: nombre;
+    accessible-enabled: activo;
+    accessible-checked: marcado;
+    accessible-action-default => { if (root.activo) { root.pulsado(); } }
+
+    property <bool> vivo: ta.has-hover && activo;
+    property <string> pista: atajo == "" ? nombre : nombre + "   " + atajo;
+    changed vivo => { if (root.vivo) { Pista.entra(root.pista, root.absolute-position.x + root.width / 2, root.absolute-position.y + root.height); } else { Pista.sale(root.pista); } }
+    property <float> luz: vivo ? 1 : 0;
+    animate luz { duration: vivo ? 60ms : 160ms; easing: ease-out; }
+    property <length> lado: ta.pressed && activo ? 28px : 34px;
+    animate lado { duration: ta.pressed ? 60ms : 240ms; easing: spring(0.45); }
+    property <length> mx: vivo ? empuje-x : 0px;
+    property <length> my: vivo ? empuje-y : 0px;
+    animate mx, my { duration: 260ms; easing: spring(0.5); }
+    property <float> on: marcado ? 1 : 0;
+    animate on { duration: 220ms; easing: ease-out; }
+
+    Rectangle { width: root.lado; height: root.lado; border-radius: 10px; background: Tema.encima; opacity: root.luz; }
+    Rectangle { width: root.lado; height: root.lado; border-radius: 10px; background: Tema.elegido; opacity: root.on; }
+    Icono {
+        x: (parent.width - self.width) / 2 + root.mx; y: (parent.height - self.height) / 2 + root.my;
+        n: root.giro >= 0 && root.vuelta < 0.99 ? root.giro + floor(root.vuelta * 12) : root.icono; tinte: root.marcado ? Tema.acento : Tema.texto;
+        opacity: root.activo ? 1 : 0.28;
+        animate opacity { duration: 180ms; }
+    }
+    ta := TouchArea {
+        enabled: root.activo;
+        // Al pulsar y no al soltar: asi un clic rapido con el raton en marcha tambien vale.
+        pointer-event(ev) => { if (ev.kind == PointerEventKind.down) { Pista.sale(root.pista); if (ev.button == PointerEventButton.left) { if (root.giro >= 0) { root.girar(); } root.pulsado(); } }
+            if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.right) { root.otro(root.absolute-position.x, root.absolute-position.y + root.height + 4px); }
+        }
+    }
+}
+
+// Borde que se arrastra para cambiar un tamano. `alto` es lo que mide la raya que aparece al acercarse.
+export component Asa {
+    in property <length> alto: 34px;
+    in property <string> nombre;
+    callback empieza();
+    // Cuanto se ha movido desde que se agarro.
+    callback mueve(length);
+    callback fin();
+    callback doble();
+    width: 9px;
+    accessible-role: slider; accessible-label: nombre;
+    property <length> desde;
+    out property <bool> agarrada: ta.pressed;
+    Rectangle {
+        property <float> v: ta.pressed ? 1 : ta.has-hover ? 0.75 : 0;
+        animate v { duration: ta.has-hover ? 140ms : 220ms; easing: ease-out; }
+        width: 3px; height: min(root.height, root.alto) * (0.4 + 0.6 * self.v); border-radius: 1.5px;
+        background: Tema.acento; opacity: self.v;
+    }
+    ta := TouchArea {
+        mouse-cursor: ew-resize;
+        pointer-event(ev) => {
+            if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) { root.desde = self.absolute-position.x + self.mouse-x; root.empieza(); }
+            if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up) { root.fin(); }
+        }
+        moved => { if (self.pressed) { root.mueve(self.absolute-position.x + self.mouse-x - root.desde); } }
+        double-clicked => { root.doble(); root.fin(); }
+    }
+}
+
+component Boton-caja {
+    in property <int> icono;
+    in property <string> nombre;
+    in property <bool> marcado;
+    in property <length> pie;
+    callback pulsado();
+    width: 24px; height: 24px;
+    accessible-role: button; accessible-label: nombre; accessible-checked: marcado;
+    accessible-action-default => { root.pulsado(); }
+    Rectangle { border-radius: 7px; background: root.marcado ? Tema.elegido : Tema.encima; opacity: ex.has-hover || root.marcado ? 1 : 0; animate opacity { duration: 120ms; } }
+    Icono { width: ex.pressed ? 13px : 16px; height: self.width; n: root.icono; tinte: root.marcado ? Tema.acento : Tema.tenue; animate width { duration: 200ms; easing: spring(0.45); } }
+    ex := TouchArea {
+        changed has-hover => { if (self.has-hover) { Pista.entra(root.nombre, self.absolute-position.x + self.width / 2, root.pie); } else { Pista.sale(root.nombre); } }
+        clicked => { Pista.sale(root.nombre); root.pulsado(); }
+    }
+}
+
+// Caja de texto con menu en espanol y una linea que crece al enfocarla.
+export component Caja {
+    in-out property <string> text <=> ti.text;
+    in property <string> pista;
+    in property <int> icono: -1;
+    // Boton opcional a la derecha.
+    in property <int> extra: -1;
+    in property <string> extra-nombre;
+    in property <bool> extra-marcado;
+    callback extra-pulsado();
+    in property <int> menu: -1;
+    in property <string> menu-nombre;
+    in property <bool> menu-marcado;
+    callback menu-pulsado();
+    out property <bool> has-focus: ti.has-focus;
+    callback accepted(string);
+    callback edited(string);
+    height: 34px; min-width: 60px;
+    forward-focus: ti;
+    accessible-role: text-input;
+    accessible-label: pista;
+    accessible-value: text;
+
+    public function select-all() { ti.select-all(); }
+    public function elegir-hasta(n: int) { ti.set-selection-offsets(0, n); }
+    public function al-final() { ti.set-selection-offsets(1000000, 1000000); }
+
+    Rectangle {
+        border-radius: 10px; clip: true;
+        background: Tema.panel;
+        border-width: 1px; border-color: ti.has-focus ? Tema.acento : Tema.linea;
+        animate border-color { duration: 180ms; }
+        Rectangle {
+            y: parent.height - 2px; height: 2px;
+            width: ti.has-focus ? parent.width : 0px;
+            background: @linear-gradient(90deg, Tema.acento, Tema.acento2);
+            animate width { duration: 340ms; easing: spring(0.1); }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 11px; padding-right: 7px; spacing: 7px;
+        if root.icono >= 0 : VerticalLayout {
+            alignment: center; width: 16px;
+            Icono { width: 16px; height: 16px; n: root.icono; tinte: ti.has-focus ? Tema.acento : Tema.tenue; }
+        }
+        Rectangle {
+            horizontal-stretch: 1; clip: true;
+            Text {
+                x: 0; width: 100%; height: 100%; vertical-alignment: center; overflow: elide;
+                text: ti.text == "" && ti.preedit-text == "" ? root.pista : ""; color: Tema.tenue;
+            }
+            ContextMenuArea {
+                Menu {
+                    MenuItem { title: "Deshacer"; activated => { ti.undo(); } }
+                    MenuSeparator { }
+                    MenuItem { title: "Cortar"; enabled: ti.has-selection; activated => { ti.cut(); } }
+                    MenuItem { title: "Copiar"; enabled: ti.has-selection; activated => { ti.copy(); } }
+                    MenuItem { title: "Pegar"; activated => { ti.paste(); } }
+                    MenuItem { title: "Seleccionar todo"; enabled: ti.text != ""; activated => { ti.select-all(); } }
+                }
+                ti := TextInput {
+                    accessible-role: none;
+                    property <length> corrido;
+                    x: min(0px, max(parent.width - self.width - self.text-cursor-width, self.corrido));
+                    width: max(parent.width - self.text-cursor-width, self.preferred-width);
+                    height: 100%; single-line: true; vertical-alignment: center;
+                    color: Tema.texto; selection-background-color: Tema.acento; selection-foreground-color: Tema.panel;
+                    cursor-position-changed(p) => {
+                        if (p.x + self.corrido < 12px) { self.corrido = 12px - p.x; }
+                        else if (p.x + self.corrido > parent.width - 12px) { self.corrido = parent.width - 12px - p.x; }
+                    }
+                    accepted => { root.accepted(self.text); }
+                    edited => { root.edited(self.text); }
+                }
+            }
+        }
+        if root.icono >= 0 && ti.text != "" : VerticalLayout {
+            alignment: center; width: 20px;
+            Rectangle {
+                height: 20px;
+                Rectangle { border-radius: 6px; background: Tema.encima; opacity: q.has-hover ? 1 : 0; animate opacity { duration: 120ms; } }
+                Icono { width: 12px; height: 12px; n: Iconos.cerrar; tinte: Tema.tenue; }
+                q := TouchArea { clicked => { ti.text = ""; root.edited(""); } }
+            }
+        }
+        if root.menu >= 0 : VerticalLayout {
+            alignment: center; width: 24px;
+            Boton-caja { icono: root.menu; nombre: root.menu-nombre; marcado: root.menu-marcado; pie: root.absolute-position.y + root.height; pulsado => { root.menu-pulsado(); } }
+        }
+        if root.extra >= 0 : VerticalLayout {
+            alignment: center; width: 24px;
+            Boton-caja { icono: root.extra; nombre: root.extra-nombre; marcado: root.extra-marcado; pie: root.absolute-position.y + root.height; pulsado => { root.extra-pulsado(); } }
+        }
+    }
+}
+
+// Titulo de columna; la flecha gira de sitio al cambiar el sentido.
+export component Columna {
+    in property <string> texto;
+    in property <bool> actual;
+    in property <bool> baja;
+    in property <bool> derecha;
+    callback pulsado();
+    callback menu(length, length);
+    height: 30px;
+    accessible-role: button;
+    accessible-label: "Ordenar por " + texto;
+    accessible-action-default => { root.pulsado(); }
+    HorizontalLayout {
+        alignment: root.derecha ? end : start;
+        Text {
+            text: root.texto; font-size: 12px; vertical-alignment: center; overflow: elide;
+            color: ta.has-hover || root.actual ? Tema.texto : Tema.tenue;
+            animate color { duration: 140ms; }
+        }
+        Rectangle {
+            width: root.actual ? 15px : 0px; clip: true;
+            animate width { duration: 240ms; easing: spring(0.2); }
+            Text {
+                x: 5px; y: root.baja ? 7px : -16px; text: "↓"; font-size: 12px; color: Tema.acento;
+                animate y { duration: 280ms; easing: spring(0.3); }
+            }
+            Text {
+                x: 5px; y: root.baja ? 32px : 7px; text: "↑"; font-size: 12px; color: Tema.acento;
+                animate y { duration: 280ms; easing: spring(0.3); }
+            }
+        }
+    }
+    ta := TouchArea {
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) { root.pulsado(); }
+            if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.right) { root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+        }
+    }
+}

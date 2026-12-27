@@ -1,0 +1,109 @@
+import { Tema, Iconos } from "tema.slint";
+import { Icono, Boton } from "piezas.slint";
+
+struct Atajo { tecla: string, que: string }
+
+component Grupo inherits VerticalLayout {
+    in property <string> titulo;
+    in property <[Atajo]> atajos;
+    alignment: start; spacing: 5px;
+    Text { height: 24px; text: root.titulo; color: Tema.acento; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+    for a in root.atajos : HorizontalLayout {
+        spacing: 10px;
+        VerticalLayout {
+            width: 118px; alignment: center;
+            HorizontalLayout {
+                alignment: start;
+                Rectangle {
+                    height: 21px; border-radius: 6px; background: Tema.alto; border-width: 1px; border-color: Tema.linea;
+                    HorizontalLayout { padding-left: 8px; padding-right: 8px; Text { text: a.tecla; color: Tema.texto; font-size: 11px; font-weight: 600; vertical-alignment: center; } }
+                }
+            }
+        }
+        Text { text: a.que; color: Tema.texto; font-size: 12px; vertical-alignment: center; wrap: word-wrap; horizontal-stretch: 1; }
+    }
+}
+
+component Archivos inherits Grupo {
+    titulo: "Archivos";
+    atajos: [
+        { tecla: "Espacio", que: "Ver en grande" }, { tecla: "Ctrl+C / X / V", que: "Copiar, cortar y pegar" },
+        { tecla: "Ctrl+Z / Ctrl+Y", que: "Deshacer y rehacer" }, { tecla: "F2", que: "Cambiar el nombre; en varios, * es el de antes y ? el número" },
+        { tecla: "Supr", que: "A la papelera" }, { tecla: "Mayús+Supr", que: "Eliminar para siempre" },
+        { tecla: "Ctrl+Mayús+N", que: "Nueva carpeta" }, { tecla: "Ctrl+A / Ctrl+I", que: "Seleccionar todo, o lo contrario" },
+        { tecla: "Ctrl+Mayús+C", que: "Copiar la ruta" },        { tecla: "Alt+Enter", que: "Propiedades" },
+    ];
+}
+
+component Ver inherits Grupo {
+    titulo: "Ver";
+    atajos: [
+        { tecla: "Ctrl+1 / Ctrl+2", que: "Lista o cuadrícula" }, { tecla: "Ctrl + rueda", que: "Tamaño de las miniaturas" },
+        { tecla: "F3 / Ctrl+B", que: "Vista previa y barra de la izquierda" }, { tecla: "Ctrl+H", que: "Archivos ocultos" },
+        { tecla: "Ctrl+D", que: "Tema claro u oscuro" }, { tecla: "F11", que: "Pantalla completa" },
+        { tecla: "Bordes", que: "Arrástralos para cambiar paneles, columnas y pestañas; dos clics los devuelven a su sitio" },
+    ];
+}
+
+// Todos los atajos, con F1.
+export component Ayuda inherits Rectangle {
+    in-out property <bool> abierta;
+    in property <string> version;
+    property <float> v: abierta ? 1 : 0;
+    animate v { duration: abierta ? 220ms : 110ms; easing: ease-out; }
+    visible: abierta || v > 0.01;
+    background: #00000080; opacity: v;
+    property <bool> dos: self.width >= 720px;
+
+    public function correr(d: length) { hoja.content-y = clamp(hoja.content-y + d, min(0px, hoja.height - hoja.content-height), 0px); }
+    public function abrir() { hoja.content-y = 0px; root.abierta = true; }
+
+    if root.abierta : TouchArea { clicked => { root.abierta = false; } scroll-event => { accept } }
+    Rectangle {
+        width: min(root.dos ? 760px : 420px, root.width - 40px); height: min(todo.preferred-height + 58px, root.height - 40px);
+        y: (parent.height - self.height) / 2 + 16px * (1 - root.v);
+        border-radius: 16px; background: Tema.panel; border-width: 1px; border-color: Tema.linea; clip: true;
+        TouchArea { }
+        Text { x: 22px; y: 0; height: 52px; text: "Atajos del teclado"; color: Tema.texto; font-size: 16px; font-weight: 700; vertical-alignment: center; }
+        Text { x: 186px; y: 0; width: parent.width - 240px; height: 52px; text: "Versión " + root.version + " · hecha por Millanpl1"; color: Tema.tenue; font-size: 11px; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
+        if root.abierta : Boton { x: parent.width - 44px; y: 9px; icono: Iconos.cerrar; nombre: "Cerrar la ayuda"; pulsado => { root.abierta = false; } }
+        hoja := Flickable {
+            x: 0; y: 52px; width: parent.width; height: parent.height - 58px; interactive: false;
+            content-width: self.width; content-height: todo.preferred-height;
+            todo := HorizontalLayout {
+                width: hoja.width; padding-left: 22px; padding-right: 22px; padding-bottom: 12px; spacing: 26px;
+                VerticalLayout {
+                    width: root.dos ? (hoja.width - 70px) / 2 : hoja.width - 44px; alignment: start; spacing: 10px;
+                    Grupo {
+                        titulo: "Moverte";
+                        atajos: [
+                            { tecla: "Enter", que: "Abrir; con Ctrl, en otra pestaña" }, { tecla: "Retroceso", que: "Subir una carpeta" },
+                            { tecla: "Alt ← / Alt →", que: "Atrás y adelante" }, { tecla: "Ctrl+L", que: "Escribir la ruta; Tab la completa" },
+                            { tecla: "Ctrl+T / Ctrl+W", que: "Abrir y cerrar pestaña" }, { tecla: "Ctrl+Mayús+T", que: "Recuperar la última cerrada" },
+                            { tecla: "Ctrl+Tab", que: "Pestaña siguiente" }, { tecla: "Ctrl+N", que: "Otra ventana" },
+                            { tecla: "F5", que: "Recargar" }, { tecla: "Clic derecho", que: "En ← y →, por dónde has pasado" },
+                        ];
+                    }
+                    Grupo {
+                        titulo: "Buscar";
+                        atajos: [
+                            { tecla: "Escribe", que: "Filtrar lo que ves" }, { tecla: "Ctrl+Mayús+F", que: "Buscar en las subcarpetas" },
+                            { tecla: "tipo:foto  >10mb", que: "Por tipo y tamaño. También fecha:hoy, semana, mes o año" },
+                            { tecla: "dentro:factura", que: "Por lo que pone dentro de los archivos" },
+                            { tecla: "Esc", que: "Quitar el filtro, o volver" },
+                        ];
+                    }
+                    if !root.dos : Archivos { }
+                    if !root.dos : Ver { }
+                }
+                if root.dos : VerticalLayout {
+                    width: (hoja.width - 70px) / 2; alignment: start; spacing: 10px;
+                    Archivos { }
+                    Ver { }
+                }
+            }
+        }
+        // La rueda, aunque el raton este sobre un texto.
+        TouchArea { y: 52px; height: parent.height - 52px; scroll-event(e) => { root.correr(e.delta-y); accept } }
+    }
+}

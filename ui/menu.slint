@@ -1,0 +1,98 @@
+import { Tema, Iconos } from "tema.slint";
+import { Icono } from "piezas.slint";
+
+export struct Opcion { id: int, icono: int, texto: string, atajo: string, activa: bool, raya: bool, peligro: bool, marcada: bool, y: length }
+
+// Menu del clic derecho. Se despliega desde donde se pulso; el resaltado se desliza entre opciones.
+export component Menu-flotante inherits Rectangle {
+    in property <[Opcion]> opciones;
+    in-out property <length> px;
+    in-out property <length> py;
+    in-out property <bool> abierto;
+    in-out property <int> actual: -1;
+    callback elegida(int);
+    callback cerrado();
+
+    // Alto de cada opcion; las que llevan raya encima miden 9 mas. En una ventana baja se aprietan.
+    in property <length> fila: 32px;
+    in property <length> alto-total;
+    // Si no cabe entero, se corre.
+    property <length> alto: min(alto-total, root.height - 16px);
+    property <length> corrido;
+    property <length> ancho: 262px;
+    property <float> v: abierto ? 1 : 0;
+    animate v { duration: abierto ? 200ms : 90ms; easing: ease-out; }
+    // Desde el primer instante: si no, un clic rapido pasaria a lo de atras.
+    visible: abierto || v > 0.01;
+
+    public function mover(d: int) {
+        if (opciones.length > 0) {
+            root.actual = root.actual < 0 ? (d > 0 ? 0 : opciones.length - 1) : mod(root.actual + d + opciones.length, opciones.length);
+            // Salta las apagadas. No puede haber mas de tres seguidas.
+            if (!opciones[root.actual].activa) { root.actual = mod(root.actual + d + opciones.length, opciones.length); }
+            if (!opciones[root.actual].activa) { root.actual = mod(root.actual + d + opciones.length, opciones.length); }
+            if (!opciones[root.actual].activa) { root.actual = mod(root.actual + d + opciones.length, opciones.length); }
+            if (opciones[root.actual].y + root.corrido < 0px) { root.corrido = -opciones[root.actual].y; }
+            if (opciones[root.actual].y + root.fila + 21px + root.corrido > root.alto) { root.corrido = max(root.alto - root.alto-total, root.alto - opciones[root.actual].y - root.fila - 21px); }
+        }
+    }
+    public function abrir(x: length, y: length) { root.px = x; root.py = y; root.actual = -1; root.corrido = 0px; root.abierto = true; }
+    function correr(d: length) { root.corrido = clamp(root.corrido + d, root.alto - root.alto-total, 0px); }
+    public function aceptar() {
+        if (root.actual >= 0 && opciones[root.actual].activa) { root.pulsar(opciones[root.actual].id); }
+    }
+    function pulsar(id: int) { root.abierto = false; root.elegida(id); }
+
+    if root.abierto : TouchArea {
+        // Pulsar fuera lo cierra.
+        pointer-event(ev) => { if (ev.kind == PointerEventKind.down) { root.abierto = false; root.cerrado(); } }
+        scroll-event => { accept }
+    }
+    caja := Rectangle {
+        property <bool> arriba: root.py + root.alto + 8px > root.height && root.py > root.alto;
+        x: max(8px, min(root.px, root.width - root.ancho - 8px));
+        y: max(8px, min(self.arriba ? root.py - root.alto : root.py, root.height - root.alto - 8px)) + (self.arriba ? 8px : -8px) * (1 - root.v);
+        width: root.ancho; height: root.alto * (0.7 + 0.3 * root.v);
+        opacity: root.v; clip: true;
+        border-radius: 12px; background: Tema.panel; border-width: 1px; border-color: Tema.linea;
+        // Los clics en el borde no pasan a lo de atras.
+        TouchArea { scroll-event(ev) => { root.correr(ev.delta-y); accept } }
+        Rectangle {
+            y: root.corrido; height: root.alto-total;
+            for o[i] in root.opciones : Rectangle {
+                x: 6px; y: 6px + o.y; width: parent.width - 12px;
+                height: root.fila + (o.raya ? 9px : 0px);
+                accessible-role: button; accessible-label: o.texto; accessible-enabled: o.activa;
+                accessible-action-default => { if (o.activa) { root.pulsar(o.id); } }
+                if o.raya : Rectangle { x: 8px; y: 4px; width: parent.width - 16px; height: 1px; background: Tema.linea; }
+                Rectangle {
+                    y: parent.height - root.fila; height: root.fila; border-radius: 8px;
+                    background: o.peligro ? Tema.error.with-alpha(0.14) : Tema.encima;
+                    opacity: root.actual == i && o.activa ? 1 : 0;
+                    animate opacity { duration: root.actual == i ? 40ms : 160ms; }
+                }
+                HorizontalLayout {
+                    y: parent.height - root.fila; height: root.fila; padding-left: 10px; padding-right: 12px; spacing: 11px;
+                    opacity: o.activa ? 1 : 0.38;
+                    VerticalLayout { alignment: center; width: 18px; Icono { width: 18px; height: 18px; n: o.icono; tinte: o.peligro ? Tema.error : (o.marcada ? Tema.acento : Tema.tenue); } }
+                    Text { text: o.texto; color: o.peligro ? Tema.error : Tema.texto; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                    if !o.marcada : Text { text: o.atajo; color: Tema.tenue; font-size: 11px; vertical-alignment: center; }
+                    if o.marcada : VerticalLayout { alignment: center; width: 16px; Icono { width: 16px; height: 16px; n: 55; tinte: Tema.acento; } }
+                }
+                t := TouchArea {
+                    changed has-hover => { if (self.has-hover) { root.actual = i; } }
+                    // Al soltar, para poder arrepentirse.
+                    pointer-event(ev) => { if (ev.kind == PointerEventKind.up && self.has-hover && o.activa) { root.pulsar(o.id); } }
+                    scroll-event(ev) => { root.correr(ev.delta-y); accept }
+                }
+            }
+        }
+        // Que se note que hay mas.
+        Rectangle {
+            x: 1px; y: parent.height - 27px; width: parent.width - 2px; height: 26px; border-radius: 11px;
+            background: @linear-gradient(0deg, Tema.panel 30%, Tema.panel.with-alpha(0) 100%);
+            opacity: root.corrido > root.alto - root.alto-total + 1px ? 1 : 0; animate opacity { duration: 160ms; }
+            Icono { y: 10px; width: 16px; height: 16px; n: Iconos.hay-mas; tinte: Tema.tenue; }
+        }
+    }
+}

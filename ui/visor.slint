@@ -1,0 +1,190 @@
+import { Tema, Iconos } from "tema.slint";
+import { Icono } from "piezas.slint";
+
+component Mando {
+    in property <int> icono;
+    in property <string> nombre;
+    in property <bool> activo: true;
+    callback pulsado();
+    width: 36px; height: 36px;
+    accessible-role: button; accessible-label: nombre; accessible-enabled: activo;
+    accessible-action-default => { if (root.activo) { root.pulsado(); } }
+    property <length> lado: ta.pressed && activo ? 29px : 36px;
+    animate lado { duration: ta.pressed ? 60ms : 240ms; easing: spring(0.45); }
+    Rectangle { width: root.lado; height: root.lado; border-radius: 10px; background: #ffffff; opacity: ta.has-hover && root.activo ? 0.16 : 0; animate opacity { duration: 120ms; } }
+    Icono { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; n: root.icono; tinte: #ffffff; opacity: root.activo ? 1 : 0.3; }
+    ta := TouchArea { enabled: root.activo; pointer-event(ev) => { if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) { root.pulsado(); } } }
+}
+
+// Imagen en grande. Un punto de la imagen queda clavado a un punto de la pantalla mientras cambia el zoom:
+// el que esta bajo el raton.
+export component Visor inherits Rectangle {
+    in-out property <bool> abierto;
+    in property <string> nombre;
+    in property <string> datos;
+    in property <string> aviso;
+    in property <bool> cargando;
+    in property <bool> varias;
+    in property <bool> completa;
+    // Tamano original de la imagen, en puntos.
+    in property <float> iw: 1;
+    in property <float> ih: 1;
+    in property <bool> hay;
+    // Cambia cuando hay algo nuevo que dibujar.
+    in property <int> version;
+    pure callback pintar(float, float, float, int, int, int) -> image;
+    callback cerrar();
+    callback otra(int);
+    callback girar();
+    callback borrar();
+    callback fuera();
+    callback alternar-completa();
+    callback detalle(float);
+    callback menu(length, length);
+
+    out property <float> pw: root.width / 1phx;
+    out property <float> ph: root.height / 1phx;
+    // Pixeles de pantalla por punto de la imagen.
+    // Entera cabe entre el titulo y los botones; a pantalla completa, de borde a borde.
+    property <float> encajada: min(1, min((pw - (completa ? 0 : 40px / 1phx)) / max(1, iw), (ph - (completa ? 0 : 124px / 1phx)) / max(1, ih)));
+    // Los dibujos muy pequenos se abren ampliados.
+    property <float> inicial: iw < 128 && ih < 128 ? min(12, max(1, floor(min(pw / iw, ph / ih) * 0.5))) : encajada;
+    property <bool> a-medida: true;
+    property <float> z-meta: 1;
+    property <duration> z-ms: 0ms;
+    property <float> esc: a-medida ? inicial : z-meta;
+    animate esc { duration: z-ms; easing: spring(0); }
+    // El punto clavado: en la imagen y en la pantalla (desde el centro).
+    property <float> ax; property <float> ay;
+    property <float> sx; property <float> sy;
+    property <float> mx: pw / 2 / esc;
+    property <float> my: ph / 2 / esc;
+    // Si cabe, centrada; si no, sin dejar hueco en los bordes.
+    out property <float> cx: iw <= 2 * mx ? iw / 2 : clamp(ax - sx / esc, mx, iw - mx);
+    out property <float> cy: ih <= 2 * my ? ih / 2 : clamp(ay - sy / esc, my, ih - my);
+    out property <int> por-ciento: round(esc * 100);
+    out property <float> zoom: esc;
+    changed esc => { root.detalle(esc); }
+
+    function clavar(x: float, y: float) {
+        ax = cx + x / esc; ay = cy + y / esc;
+        sx = x; sy = y;
+    }
+    function a(nuevo: float, x: float, y: float) {
+        root.clavar(x, y);
+        root.a-medida = false;
+        root.z-ms = 240ms;
+        root.z-meta = clamp(nuevo, min(root.encajada, 1) * 0.25, 40);
+    }
+    public function acercar(veces: float) { root.a((root.a-medida ? root.inicial : root.z-meta) * veces, 0, 0); }
+    public function real() { root.a(1, 0, 0); }
+    public function ajustar() { root.z-ms = 240ms; root.a-medida = true; }
+    public function mover(x: float, y: float) { root.clavar(0, 0); root.sx = x; root.sy = y; }
+    // Imagen nueva: encajada y sin animar el zoom.
+    public function nueva() { root.z-ms = 0ms; root.a-medida = true; root.sx = 0; root.sy = 0; root.ax = root.iw / 2; root.ay = root.ih / 2; root.despierta(); }
+
+    // La barra se esconde a pantalla completa si el raton no se mueve.
+    out property <bool> quieto;
+    function despierta() { root.quieto = false; reposo.restart(); reposo.running = true; }
+    reposo := Timer { interval: 2.2s; running: false; triggered => { self.running = false; root.quieto = true; } }
+    property <float> barra: quieto && completa ? 0 : 1;
+    animate barra { duration: 260ms; easing: ease-out; }
+
+    property <float> v: abierto ? 1 : 0;
+    animate v { duration: abierto ? 220ms : 150ms; easing: ease-out; }
+    out property <bool> tapa: abierto && v > 0.99;
+    visible: abierto || v > 0.01;
+    opacity: v;
+    background: #0b0c10;
+    accessible-role: image;
+    accessible-label: nombre;
+
+    if root.hay && root.v > 0.01 : Image {
+        x: 0; y: 0; width: root.width; height: root.height;
+        source: root.pintar(root.cx, root.cy, root.esc, round(root.pw), round(root.ph), root.version);
+        accessible-role: none;
+    }
+    if root.aviso != "" : VerticalLayout {
+        alignment: center; spacing: 10px;
+        HorizontalLayout { alignment: center; Icono { width: 34px; height: 34px; n: Iconos.aviso; tinte: #ffffff; opacity: 0.7; } }
+        Text { text: root.aviso; color: #e8ebf2; horizontal-alignment: center; font-size: 14px; wrap: word-wrap; }
+    }
+    if root.cargando : Rectangle {
+        y: 0; height: 2px; width: parent.width * 0.25;
+        x: (parent.width + self.width) * mod(animation-tick(), 1100ms) / 1100ms - self.width;
+        background: @linear-gradient(90deg, Tema.acento, Tema.acento2);
+    }
+    if root.abierto : ta := TouchArea {
+        property <float> px0; property <float> py0;
+        property <float> ux: (self.mouse-x - self.width / 2) / 1phx;
+        property <float> uy: (self.mouse-y - self.height / 2) / 1phx;
+        property <duration> antes: -10s;
+        mouse-cursor: root.quieto && root.completa ? none : (self.pressed && !root.a-medida ? grabbing : default);
+        moved => {
+            // La imagen sigue al raton.
+            root.z-ms = 0ms;
+            root.sx = self.ux; root.sy = self.uy;
+        }
+        changed mouse-x => { root.despierta(); }
+        changed mouse-y => { root.despierta(); }
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down) {
+                if (ev.button == PointerEventButton.left) {
+                    if (animation-tick() - self.antes < 350ms && abs(self.ux - self.px0) < 8 && abs(self.uy - self.py0) < 8) {
+                        // Doble clic: entre verla entera y a tamano real, en ese punto.
+                        if (root.a-medida) { root.a(root.inicial < 0.95 ? 1 : root.inicial * 2.5, self.ux, self.uy); } else { root.ajustar(); }
+                        self.antes = -10s;
+                    } else { self.antes = animation-tick(); root.clavar(self.ux, self.uy); }
+                    self.px0 = self.ux; self.py0 = self.uy;
+                }
+                if (ev.button == PointerEventButton.back) { root.cerrar(); }
+            }
+            if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.right) { root.menu(self.mouse-x, self.mouse-y); }
+        }
+        scroll-event(ev) => {
+            root.despierta();
+            if (ev.delta-y != 0) { root.a((root.a-medida ? root.inicial : root.z-meta) * pow(1.0034, clamp(ev.delta-y / 1px, -240, 240)), self.ux, self.uy); }
+            accept
+        }
+    }
+
+    // Arriba: el nombre y cerrar.
+    Rectangle {
+        y: -16px * (1 - root.barra); height: 64px; opacity: root.barra;
+        background: @linear-gradient(180deg, #000000a0, #00000000);
+        VerticalLayout {
+            x: 20px; y: 10px; width: parent.width - 100px; height: 40px;
+            Text { text: root.nombre; color: #ffffff; font-size: 14px; font-weight: 600; overflow: elide; }
+            Text { text: root.datos; color: #c4c9d6; font-size: 12px; overflow: elide; }
+        }
+        Mando { x: parent.width - 48px; y: 10px; icono: Iconos.cerrar; nombre: "Cerrar"; pulsado => { root.cerrar(); } }
+    }
+    // Abajo: los mandos.
+    Rectangle {
+        property <length> ancho-real: mandos.preferred-width;
+        x: (parent.width - self.width) / 2; y: parent.height - 66px + 24px * (1 - root.barra); width: self.ancho-real; height: 48px;
+        opacity: root.barra;
+        border-radius: 15px; background: #1c1f28e8; border-width: 1px; border-color: #ffffff1c;
+        TouchArea { }
+        mandos := HorizontalLayout {
+            padding: 6px; spacing: 2px;
+            Mando { icono: Iconos.atras; nombre: "Anterior"; activo: root.varias; pulsado => { root.otra(-1); } }
+            Mando { icono: Iconos.adelante; nombre: "Siguiente"; activo: root.varias; pulsado => { root.otra(1); } }
+            Rectangle { width: 13px; Rectangle { width: 1px; height: 20px; background: #ffffff26; } }
+            Mando { icono: Iconos.minimizar; nombre: "Alejar"; pulsado => { root.acercar(0.7143); } }
+            Rectangle {
+                width: 58px;
+                Rectangle { height: 28px; border-radius: 8px; background: #ffffff; opacity: tz.has-hover ? 0.16 : 0; animate opacity { duration: 120ms; } }
+                Text { text: root.por-ciento + " %"; color: #ffffff; font-size: 12px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                tz := TouchArea { clicked => { if (abs(root.esc - 1) < 0.005) { root.ajustar(); } else { root.real(); } } }
+            }
+            Mando { icono: Iconos.mas; nombre: "Acercar"; pulsado => { root.acercar(1.4); } }
+            Mando { icono: Iconos.ajustar; nombre: "Ajustar a la ventana"; pulsado => { root.ajustar(); } }
+            Rectangle { width: 13px; Rectangle { width: 1px; height: 20px; background: #ffffff26; } }
+            Mando { icono: Iconos.girar; nombre: "Girar"; activo: root.hay; pulsado => { root.girar(); } }
+            Mando { icono: Iconos.completa; nombre: "Pantalla completa"; pulsado => { root.alternar-completa(); } }
+            Mando { icono: Iconos.fuera; nombre: "Abrir con su programa"; pulsado => { root.fuera(); } }
+            Mando { icono: Iconos.papelera; nombre: "Enviar a la papelera"; pulsado => { root.borrar(); } }
+        }
+    }
+}

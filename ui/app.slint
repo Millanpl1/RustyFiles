@@ -1,0 +1,1415 @@
+import { ListView, ScrollView } from "std-widgets.slint";
+import { Tema, Iconos, Mov, Pista } from "tema.slint";
+import { Icono, Boton, Caja, Columna, Asa } from "piezas.slint";
+import { Menu-flotante, Opcion } from "menu.slint";
+import { Visor } from "visor.slint";
+import { Ayuda } from "ayuda.slint";
+export { Tema, Iconos, Opcion, Pista }
+
+export struct Fila {
+    nombre: string, carpeta: string, fecha: string, tipo: string, tam: string, clase: int,
+    oculto: bool, elegida: bool, cortada: bool, mini: image, hay-mini: bool, peso: float, banda: bool,
+    creada: string, titulo: string,
+}
+export struct Lugar { nombre: string, detalle: string, disco: bool, uso: float, icono: int, tinte: color, y: length }
+export struct Rotulo { texto: string, y: length }
+
+// Minimizar, maximizar y cerrar.
+component Boton-ventana {
+    in property <int> icono;
+    in property <string> nombre;
+    in property <bool> cierra;
+    callback pulsado();
+    width: 46px; height: 36px;
+    accessible-role: button; accessible-label: nombre;
+    accessible-action-default => { root.pulsado(); }
+    Rectangle { background: root.cierra ? #c42b1c : Tema.encima; opacity: ta.has-hover ? (ta.pressed ? 0.8 : 1) : 0; animate opacity { duration: ta.has-hover ? 50ms : 180ms; } }
+    Icono { width: 18px; height: 18px; n: root.icono; tinte: root.cierra && ta.has-hover ? #ffffff : Tema.texto; }
+    ta := TouchArea { clicked => { root.pulsado(); } }
+}
+
+component Pestana inherits Rectangle {
+    in property <string> nombre;
+    in property <bool> actual;
+    in property <bool> sola;
+    in property <bool> destino;
+    callback elegir();
+    callback cerrar();
+    callback arrastrada(length);
+    callback menu(length, length);
+    property <float> v;
+    animate v { duration: 200ms; easing: ease-out; }
+    init => { v = 1; }
+    opacity: v;
+    clip: true;
+    accessible-role: tab;
+    accessible-label: nombre;
+    accessible-item-selected: actual;
+    accessible-action-default => { root.elegir(); }
+    pt := TouchArea {
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) { root.elegir(); }
+            if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.middle) { root.cerrar(); }
+            if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.right) { root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+        }
+        moved => { if (self.pressed && abs(self.mouse-x - self.pressed-x) > 12px) { root.arrastrada(self.absolute-position.x + self.mouse-x); } }
+    }
+    Rectangle {
+        border-radius: 10px; background: root.destino ? Tema.elegido : Tema.encima;
+        opacity: root.destino || (pt.has-hover && !root.actual) ? 1 : 0;
+        animate opacity { duration: 120ms; }
+    }
+    HorizontalLayout {
+        padding-left: 12px; padding-right: 5px; spacing: 7px;
+        if root.width > 96px : VerticalLayout { alignment: center; width: 16px; Icono { width: 16px; height: 16px; n: Iconos.clases; opacity: root.actual ? 1 : 0.55; animate opacity { duration: 200ms; } } }
+        Text {
+            text: root.nombre; vertical-alignment: center; overflow: elide; horizontal-stretch: 1;
+            color: root.actual ? Tema.texto : Tema.tenue;
+            animate color { duration: 200ms; }
+        }
+        if !root.sola && (root.width > 74px || root.actual) : VerticalLayout {
+            alignment: center; width: 22px;
+            Rectangle {
+                height: 22px;
+                Rectangle { border-radius: 7px; background: Tema.linea; opacity: x.has-hover ? 1 : 0; animate opacity { duration: 120ms; } }
+                Icono {
+                    width: x.pressed ? 9px : 13px; height: self.width; n: Iconos.cerrar; tinte: Tema.tenue;
+                    animate width { duration: 240ms; easing: spring(0.5); }
+                }
+                x := TouchArea { clicked => { root.cerrar(); } }
+            }
+        }
+    }
+}
+
+component Miga inherits HorizontalLayout {
+    in property <string> nombre;
+    in property <bool> primera;
+    in property <bool> ultima;
+    callback pulsada();
+    // La flecha de delante: las otras carpetas de ese mismo sitio.
+    callback hermanas(length, length);
+    property <float> v;
+    animate v { duration: 220ms; easing: ease-out; }
+    init => { v = 1; }
+    opacity: v;
+    if !root.primera : VerticalLayout {
+        alignment: center; width: 16px;
+        Rectangle {
+            height: 24px;
+            accessible-role: button; accessible-label: "Carpetas junto a " + root.nombre;
+            accessible-action-default => { root.hermanas(self.absolute-position.x, self.absolute-position.y + 28px); }
+            Rectangle { border-radius: 6px; background: Tema.encima; opacity: fl.has-hover ? 1 : 0; animate opacity { duration: 120ms; } }
+            Icono {
+                y: 5px + (fl.has-hover ? 1.5px : 0px); width: 14px; height: 14px; n: Iconos.flecha; tinte: fl.has-hover ? Tema.acento : Tema.tenue;
+                animate y { duration: 220ms; easing: spring(0.5); }
+            }
+            fl := TouchArea { clicked => { root.hermanas(self.absolute-position.x, self.absolute-position.y + 28px); } }
+        }
+    }
+    Rectangle {
+        accessible-role: button;
+        accessible-label: root.nombre;
+        accessible-action-default => { root.pulsada(); }
+        Rectangle {
+            height: 24px; border-radius: 7px; background: Tema.encima;
+            opacity: mt.has-hover ? 1 : 0; animate opacity { duration: 130ms; }
+        }
+        HorizontalLayout {
+            padding-left: 7px; padding-right: 7px;
+            Text {
+                text: root.nombre; vertical-alignment: center; font-weight: root.ultima ? 600 : 400;
+                color: root.ultima || mt.has-hover ? Tema.texto : Tema.tenue;
+                animate color { duration: 180ms; }
+            }
+        }
+        mt := TouchArea { pointer-event(ev) => { if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) { root.pulsada(); } } }
+    }
+}
+
+component Sitio {
+    in property <Lugar> l;
+    in property <int> i;
+    in property <bool> actual;
+    in property <bool> destino;
+    callback pulsado(bool);
+    callback lateral(bool);
+    callback menu(length, length);
+    property <bool> visto;
+    init => { visto = true; }
+    property <float> v: visto ? 1 : 0;
+    animate v { duration: 260ms; delay: i * 16ms; easing: ease-out; }
+    opacity: v;
+    height: l.disco ? 54px : 34px;
+    accessible-role: button;
+    accessible-label: l.nombre;
+    accessible-action-default => { root.pulsado(false); }
+    property <length> dx: st.has-hover ? 3px : 0px;
+    animate dx { duration: 280ms; easing: spring(0.45); }
+    st := TouchArea {
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) { root.pulsado(ev.modifiers.control); }
+            if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.middle) { root.pulsado(true); }
+            if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.right) { root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.back) { root.lateral(true); }
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.forward) { root.lateral(false); }
+        }
+    }
+    Rectangle {
+        border-radius: 10px; background: root.destino ? Tema.elegido : Tema.encima; opacity: root.destino || (st.has-hover && !root.actual) ? 1 : 0;
+        border-width: root.destino ? 1.5px : 0px; border-color: Tema.acento;
+        animate opacity { duration: st.has-hover ? 50ms : 160ms; }
+    }
+    Rectangle {
+        x: root.dx - 14px * (1 - root.v);
+        Icono { x: 10px; y: 7px; n: root.l.icono; tinte: root.l.tinte; }
+        Text {
+            x: 40px; y: 0; height: 34px; width: parent.width - 48px; text: root.l.nombre;
+            color: Tema.texto; vertical-alignment: center; overflow: elide; font-weight: root.actual ? 600 : 400;
+        }
+        if root.l.detalle != "" : Text { x: 40px; y: 27px; text: root.l.detalle; color: Tema.tenue; font-size: 11px; }
+        if root.l.uso > 0 : Rectangle {
+            x: 40px; y: 46px; width: parent.width - 54px; height: 4px; border-radius: 2px; background: Tema.linea;
+            Rectangle {
+                property <float> lleno: root.visto ? root.l.uso : 0;
+                animate lleno { duration: 700ms; delay: 160ms; easing: spring(0); }
+                x: 0; width: max(4px, parent.width * self.lleno); border-radius: 2px;
+                background: root.l.uso > 0.9 ? #e76f58 : @linear-gradient(90deg, Tema.acento, Tema.acento2);
+            }
+        }
+    }
+}
+
+component Accion inherits Rectangle {
+    in property <int> icono;
+    in property <string> texto;
+    in property <bool> peligro;
+    callback pulsada();
+    height: 34px; border-radius: 9px;
+    accessible-role: button; accessible-label: texto;
+    accessible-action-default => { root.pulsada(); }
+    Rectangle { border-radius: 9px; background: root.peligro ? Tema.error.with-alpha(0.16) : Tema.encima; opacity: at.has-hover ? 1 : 0; animate opacity { duration: at.has-hover ? 50ms : 160ms; } }
+    HorizontalLayout {
+        padding-left: 9px; padding-right: 11px; spacing: 6px;
+        VerticalLayout { alignment: center; Icono { width: 17px; height: 17px; n: root.icono; tinte: root.peligro ? Tema.error : Tema.texto; } }
+        Text { text: root.texto; color: root.peligro ? Tema.error : Tema.texto; font-size: 12px; vertical-alignment: center; }
+    }
+    at := TouchArea { clicked => { root.pulsada(); } }
+}
+
+component Boton-dialogo inherits Rectangle {
+    in property <string> texto;
+    in property <bool> peligro;
+    callback pulsado();
+    height: 34px; min-width: 96px; border-radius: 10px;
+    background: peligro ? #c4392b : Tema.alto;
+    accessible-role: button; accessible-label: texto;
+    accessible-action-default => { root.pulsado(); }
+    Rectangle { border-radius: 10px; background: root.peligro ? #ffffff : Tema.acento; opacity: bt.has-hover ? 0.14 : 0; animate opacity { duration: 120ms; } }
+    HorizontalLayout { padding-left: 16px; padding-right: 16px; Text { text: root.texto; color: root.peligro ? #ffffff : Tema.texto; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; } }
+    bt := TouchArea { clicked => { root.pulsado(); } }
+}
+
+export component App inherits Window {
+    title: titulo + " - Explorador";
+    in property <string> titulo;
+    icon: @image-url("icono.png");
+    in property <length> ancho-inicial: 1160px;
+    in property <length> alto-inicial: 720px;
+    changed width => { root.medida-cambiada(); }
+    changed height => { root.medida-cambiada(); }
+    preferred-width: ancho-inicial; preferred-height: alto-inicial;
+    min-width: 640px; min-height: 380px;
+    background: Tema.fondo;
+    default-font-size: 13px;
+    // En Windows el marco se quita de otra forma (src/ventana.rs), para no perder la sombra ni los bordes.
+    in property <bool> sin-marco;
+    no-frame: sin-marco;
+    in property <bool> maximizada;
+
+    in property <[string]> pestanas;
+    in property <int> pestana;
+    in property <[Lugar]> lugares;
+    in property <[Rotulo]> rotulos;
+    in property <int> lugar: -1;
+    in property <[string]> migas;
+    in property <[Fila]> filas;
+    in property <string> ruta;
+    in property <string> estado;
+    in property <string> seleccion;
+    in property <int> cuantas;
+    in property <string> ocupada;
+    // De 0 a 1; negativo si no se sabe por donde va.
+    in property <float> ocupada-parte: -1;
+    in property <bool> ocupada-cancelable;
+    // Titulo de la lista especial que se esta viendo, si es una.
+    in property <string> mirada;
+    in property <bool> mirada-copias;
+    in property <int> mirada-icono;
+    in property <string> memoria;
+    in property <string> aviso;
+    in property <string> aviso-detalle;
+    in property <string> aviso-boton;
+    in property <bool> hay-error;
+    in property <bool> cargando;
+    in property <bool> buscando;
+    in property <bool> puede-atras;
+    in property <bool> puede-adelante;
+    in property <bool> puede-subir;
+    in property <int> orden;
+    in property <bool> baja;
+    // Donde esta el teclado. Lo elegido va en cada fila.
+    out property <int> elegido: -1;
+    in-out property <string> filtro <=> caja-filtro.text;
+    in property <bool> hondo;
+    in property <bool> pesos;
+    in-out property <bool> ver-vista: true;
+    out property <bool> vista-abierta: ver-vista && root.width >= 820px;
+    changed vista-abierta => { root.vista-cambiada(); }
+
+    in property <bool> cuadricula;
+    in property <int> mosaico: 1;
+    property <length> lado: mosaico <= 0 ? 88px : mosaico == 1 ? 124px : mosaico == 2 ? 172px : 240px;
+    out property <int> mini-px: cuadricula ? floor((lado - 14px) / 1phx) : 0;
+    changed mini-px => { root.mosaico-cambiado(); }
+
+    in property <string> v-nombre;
+    in property <string> v-datos;
+    in property <string> v-texto;
+    in property <image> v-imagen;
+    in property <bool> v-hay-imagen;
+    in property <int> v-clase;
+    // Sitio para la imagen, en pixeles de pantalla: Rust la prepara justo a esa medida.
+    property <length> v-ancho: v-elegido <= 0px ? clamp(root.width * 0.26, 210px, 400px) : clamp(v-elegido, 180px, max(180px, root.width - lat - 340px));
+    out property <int> v-caja-w: floor((v-ancho - 28px) / 1phx);
+    out property <int> v-caja-h: floor(clamp(root.height * 0.45, 120px, 340px) / 1phx);
+    changed v-caja-w => { root.vista-cambiada(); }
+    changed v-caja-h => { root.vista-cambiada(); }
+
+    callback ir(string);
+    callback ir-lugar(int, bool);
+    callback ir-miga(int);
+    callback atras();
+    callback adelante();
+    callback subir();
+    callback recargar();
+    callback menu-historial(bool, length, length);
+    callback menu-hijas(int, length, length);
+    callback menu-pestana(int, length, length);
+    callback menu-columnas(length, length);
+    callback menu-filtros(length, length);
+    callback otra-ventana();
+    callback rehacer();
+    // Tab al escribir la ruta: (lo escrito, hacia atras)
+    callback completar(string, bool);
+    // Se arrastro un borde: hay que recordarlo.
+    callback medidas-cambiadas();
+    callback anchos-normales();
+    callback abrir(int);
+    callback abrir-aparte(int);
+    callback ordenar(int);
+    callback filtrar(string);
+    callback alternar-hondo();
+    callback alternar-ocultos();
+    callback alternar-pesos();
+    callback alternar-vista();
+    callback cambiar-mosaico(int);
+    callback mosaico-cambiado();
+    callback boton-aviso();
+    // La fila del teclado cambio: (cual, ampliar con Mayusculas, solo mover con Control)
+    callback elegir(int, bool, bool);
+    callback pulsar(int, bool, bool, bool);
+    callback soltada(int);
+    callback elegir-todo();
+    callback alternar-elegida(int);
+    callback marcar(length, length, length, length, bool);
+    callback fin-marco();
+    callback cerrar-mirada();
+    callback elegir-copias();
+    callback cancelar();
+    public function ver-ayuda() { ayuda.abrir(); root.enfocar-lista(); }
+    out property <bool> ayuda-abierta: ayuda.abierta;
+    in property <string> version;
+    callback nueva-pestana();
+    callback reabrir-pestana();
+    callback cerrar-pestana(int);
+    callback cambiar-pestana(int);
+    callback mover-pestana(int, int);
+    callback vista-cambiada();
+    callback escala-cambiada(float);
+    callback hacer(int);
+    callback del-menu(int);
+    callback menu-lista(length, length);
+    callback menu-lugar(int, length, length);
+    callback menu-mas(length, length);
+    callback renombrado(string);
+    callback empezar-renombre();
+    callback nuevo(bool);
+    callback deshacer();
+    callback confirmado();
+    callback boton-brindis();
+    callback soltar(int, int, int, bool, bool);
+    callback sacar();
+    callback zona-barra();
+    callback medida-cambiada();
+    callback tapada(bool);
+    callback minimizar();
+    callback maximizar();
+    callback cerrar();
+    pure callback es-texto(string) -> bool;
+    pure callback lugar-en(length) -> int;
+
+    // Visor
+    in-out property <bool> visor-abierto <=> visor.abierto;
+    in property <string> foto-nombre;
+    in property <string> foto-datos;
+    in property <string> foto-aviso;
+    in property <bool> foto-cargando;
+    in property <bool> foto-varias;
+    in property <bool> foto-hay;
+    in property <float> foto-w: 1;
+    in property <float> foto-h: 1;
+    in property <int> foto-version;
+    in property <bool> completa;
+    out property <float> visor-pw: visor.pw;
+    out property <float> visor-ph: visor.ph;
+    out property <float> visor-zoom: visor.zoom;
+    out property <float> visor-cx: visor.cx;
+    out property <float> visor-cy: visor.cy;
+    pure callback pintar-foto(float, float, float, int, int, int) -> image;
+    callback foto-cerrar();
+    callback foto-otra(int);
+    callback foto-girar();
+    callback foto-borrar();
+    callback foto-fuera();
+    callback foto-detalle(float);
+    callback foto-menu(length, length);
+    callback alternar-completa();
+    public function foto-nueva() { visor.nueva(); }
+    public function foto-acercar(v: float) { visor.acercar(v); }
+
+    out property <length> alto-barra: 46px;
+    // Si la lista es estrecha, el nombre manda y las demas columnas se esconden.
+    property <length> ancho-lista: root.width - 24px - lat - (vista-abierta ? v-ancho + 10px : 0px);
+    in property <bool> con-fecha: true;
+    in property <bool> con-tipo: true;
+    in property <bool> con-tam: true;
+    in property <bool> con-creada;
+    in-out property <length> c-fecha: 122px;
+    in-out property <length> c-tipo: 72px;
+    in-out property <length> c-tam: 78px;
+    in-out property <length> c-creada: 122px;
+    property <length> nombre-minimo: 128px;
+    property <length> w-tam: c-tam + (pesos ? 74px : 0px);
+    // Con «Que ocupa mas» el tamano se ve siempre.
+    property <bool> ver-tam: con-tam || pesos;
+    // Lo que queda para las demas tras el icono, los margenes, el nombre y el tamano.
+    property <length> sobra: ancho-lista - 72px - nombre-minimo - (ver-tam ? w-tam + 11px : 0px);
+    property <bool> ver-fecha: con-fecha && sobra >= c-fecha + 11px;
+    property <length> sobra1: sobra - (ver-fecha ? c-fecha + 11px : 0px);
+    property <bool> ver-tipo: con-tipo && !pesos && sobra1 >= c-tipo + 11px;
+    property <length> sobra2: sobra1 - (ver-tipo ? c-tipo + 11px : 0px);
+    property <bool> ver-creada: con-creada && sobra2 >= c-creada + 11px;
+    // Donde empieza cada columna, de derecha a izquierda.
+    property <length> x-tam: ancho-lista - 24px - (ver-tam ? w-tam : -11px);
+    property <length> x-tipo: x-tam - (ver-tipo ? c-tipo + 11px : 0px);
+    property <length> x-creada: x-tipo - (ver-creada ? c-creada + 11px : 0px);
+    property <length> x-fecha: x-creada - (ver-fecha ? c-fecha + 11px : 0px);
+
+    // Al arrastrar entre dos columnas, lo que gana una lo pierde la otra. 0 nombre, 1 modificado, 2 tipo, 3 tamano, 4 creado.
+    property <length> a0; property <length> b0;
+    pure function columna(c: int) -> length { return c == 1 ? c-fecha : c == 2 ? c-tipo : c == 3 ? c-tam : c == 4 ? c-creada : x-fecha - 59px; }
+    pure function minima(c: int) -> length { return c == 0 ? nombre-minimo : c == 2 ? 44px : 60px; }
+    function agarrar(a: int, b: int) { root.a0 = root.columna(a); root.b0 = root.columna(b); }
+    function poner-columna(c: int, w: length) {
+        if (c == 1) { root.c-fecha = w; } else if (c == 2) { root.c-tipo = w; } else if (c == 3) { root.c-tam = w; } else if (c == 4) { root.c-creada = w; }
+    }
+    function repartir(a: int, b: int, d: length) {
+        root.poner-columna(a, clamp(root.a0 + d, root.minima(a), max(root.minima(a), root.a0 + root.b0 - root.minima(b))));
+        root.poner-columna(b, clamp(root.b0 - d, root.minima(b), max(root.minima(b), root.a0 + root.b0 - root.minima(a))));
+    }
+
+    // La barra de la izquierda. Si se arrastra hasta casi nada, se esconde.
+    in-out property <bool> ver-lateral: true;
+    in-out property <length> l-elegido: 204px;
+    in-out property <length> v-elegido;
+    in-out property <length> p-elegido: 210px;
+    property <length> ancho-lateral: clamp(l-elegido, 140px, root.width * 0.42);
+    property <length> lat: ver-lateral ? ancho-lateral : 0px;
+    property <length> d0;
+
+    // Versiones nuevas: 0 no hay, 1 hay una, 2 bajando, 3 reiniciando.
+    in-out property <int> act;
+    in-out property <float> act-parte;
+    in property <string> act-pista;
+    callback actualizar();
+    property <length> act-ancho: act > 0 ? 132px : 0px;
+    out property <float> escala: 1px / 1phx;
+    changed escala => { root.escala-cambiada(escala); }
+
+    // Geometria de la lista: en cuadricula, varias por renglon.
+    out property <int> cols: cuadricula ? max(1, floor((ancho-lista - 20px) / (lado + 12px))) : 1;
+    out property <length> celda-w: cuadricula ? (ancho-lista - 20px) / cols : ancho-lista;
+    out property <length> alto: cuadricula ? lado + 46px : 32px;
+    property <int> renglones: ceil(filas.length / cols);
+
+    // Entrada de las filas: un solo avance de 0 a 1 mueve todas, y al llegar no se calcula nada mas.
+    out property <float> avance: 1;
+    property <duration> avance-ms: 0ms;
+    property <float> sentido;
+    animate avance { duration: avance-ms; easing: linear; }
+    public function entrar(hacia: int) {
+        root.sentido = hacia;
+        root.avance-ms = 0ms; root.avance = 0;
+        root.avance-ms = 260ms; root.avance = 1;
+    }
+    out property <float> v-avance: 1;
+    property <duration> v-ms: 0ms;
+    animate v-avance { duration: v-ms; easing: ease-out; }
+    public function entrar-vista() {
+        root.v-ms = 0ms; root.v-avance = 0;
+        root.v-ms = 220ms; root.v-avance = 1;
+    }
+
+    public function poner-elegido(i: int) { root.elegido = i; }
+    out property <length> posicion: lista.content-y;
+    out property <length> visible-alto: lista.visible-height;
+    public function nuevas-filas(y: length) {
+        lista.content-y = min(0px, max(y, lista.visible-height - root.renglones * root.alto));
+    }
+    // Con el visor delante la lista no se dibuja y no puede tener el teclado.
+    public function enfocar-lista() { if (visor.abierto) { raiz.focus(); } else { teclas.focus(); } }
+    public function mostrar(i: int) {
+        if (i >= 0) {
+            if (floor(i / root.cols) * root.alto < -lista.content-y) { lista.content-y = -floor(i / root.cols) * root.alto; }
+            if ((floor(i / root.cols) + 1) * root.alto > -lista.content-y + lista.visible-height) {
+                lista.content-y = lista.visible-height - (floor(i / root.cols) + 1) * root.alto;
+            }
+        }
+    }
+    function mover(i: int, ampliar: bool, solo: bool) {
+        if (filas.length > 0) {
+            root.poner-elegido(clamp(i, 0, filas.length - 1));
+            root.mostrar(root.elegido);
+            root.elegir(root.elegido, ampliar, solo);
+        }
+    }
+    function salto() -> int { return max(1, floor(lista.visible-height / root.alto) - 1) * root.cols; }
+
+    out property <bool> editando;
+    // Se deja de editar al ir a otra parte, no al abrir el menu del clic derecho.
+    changed ruta => { root.editando = false; root.renombrando = false; }
+    function editar-ruta() {
+        root.editando = true;
+        caja-ruta.text = root.ruta;
+        caja-ruta.focus();
+        caja-ruta.select-all();
+    }
+
+    // Cambiar el nombre en su sitio.
+    out property <bool> renombrando;
+    property <int> fila-nombre;
+    public function renombrar(i: int, nombre: string, hasta: int) {
+        root.fila-nombre = i;
+        root.mostrar(i);
+        root.renombrando = true;
+        caja-nombre.text = nombre;
+        caja-nombre.focus();
+        caja-nombre.elegir-hasta(hasta);
+    }
+    function acabar-nombre(vale: bool) {
+        if (root.renombrando) {
+            root.renombrando = false;
+            if (vale) { root.renombrado(caja-nombre.text); }
+        }
+    }
+
+    in-out property <string> brindis;
+    in property <string> brindis-boton;
+    out property <bool> brindis-visible;
+    public function avisar(t: string) {
+        root.brindis = t; root.brindis-visible = true;
+        // restart() no hace nada la primera vez, y running no vuelve a contar si ya corria.
+        reloj-brindis.restart(); reloj-brindis.running = true;
+    }
+    public function callar() { reloj-brindis.running = false; root.brindis-visible = false; }
+    reloj-brindis := Timer { interval: root.brindis-boton == "" ? 3.6s : 6s; running: false; triggered => { self.running = false; root.brindis-visible = false; } }
+
+    // Pregunta antes de algo que no tiene vuelta atras.
+    in property <string> pregunta;
+    in property <string> pregunta-detalle;
+    in property <string> pregunta-si;
+    out property <bool> preguntando;
+    /// Quita lo que haya encima de la lista. Una pregunta sin contestar queda en que no.
+    public function despejar() {
+        menu.abierto = false; root.preguntando = false; ayuda.abierta = false; root.renombrando = false; root.editando = false;
+        if (visor.abierto) { root.foto-cerrar(); }
+        root.enfocar-lista();
+    }
+    public function preguntar() { root.preguntando = true; root.enfocar-lista(); }
+
+    // Menu
+    in property <[Opcion]> opciones;
+    in property <length> menu-alto;
+    in property <length> menu-fila: 32px;
+    out property <bool> menu-abierto: menu.abierto;
+    public function abrir-menu(x: length, y: length) { menu.abrir(x, y); root.enfocar-lista(); }
+    public function enfocar-filtro() { caja-filtro.focus(); caja-filtro.al-final(); }
+    in-out property <string> ruta-escrita <=> caja-ruta.text;
+    public function poner-ruta(t: string) { caja-ruta.text = t; caja-ruta.al-final(); }
+
+    // La barra de carga solo sale si la carpeta tarda.
+    property <bool> tarda;
+    Timer { interval: 160ms; running: root.cargando && !root.tarda; triggered => { root.tarda = true; } }
+    changed cargando => { if (!root.cargando) { root.tarda = false; } }
+
+    property <float> noche: Tema.oscuro ? 1 : 0;
+    animate noche { duration: 240ms; easing: ease-in-out; }
+    changed noche => { Tema.noche = noche; }
+
+    property <bool> abierta;
+    init => { abierta = true; Tema.noche = noche; }
+    property <float> v-inicio: abierta ? 1 : 0;
+    animate v-inicio { duration: 260ms; easing: ease-out; }
+
+    // Arrastrar archivos
+    out property <bool> arrastrando;
+    in property <string> arr-texto;
+    property <length> arr-x;
+    property <length> arr-y;
+    out property <int> obj-fila: -1;
+    out property <int> obj-lugar: -1;
+    out property <int> obj-pestana: -1;
+    out property <bool> obj-lista;
+    property <length> ancho-pestana: min(p-elegido, (root.width - 278px - act-ancho) / max(1, root.pestanas.length));
+    public pure function en-lista(x: length, y: length) -> int {
+        if (x < 0px || x >= root.celda-w * root.cols || y < lista.content-y || root.alto <= 0px) { return -1; }
+        if (floor((y - lista.content-y) / root.alto) * root.cols + floor(x / root.celda-w) >= root.filas.length) { return -1; }
+        return floor((y - lista.content-y) / root.alto) * root.cols + floor(x / root.celda-w);
+    }
+    // Sobre que cae lo que se arrastra: una carpeta de la lista, un lugar, una pestana o la lista entera.
+    public function apuntar(x: length, y: length, dentro: bool) {
+        root.arr-x = x; root.arr-y = y;
+        root.obj-pestana = y < root.alto-barra && x > 12px && x < 12px + root.pestanas.length * root.ancho-pestana ? floor((x - 12px) / root.ancho-pestana) : -1;
+        root.obj-lugar = x > 12px && x < root.lat && y > lateral.absolute-position.y && y < lateral.absolute-position.y + lateral.height ? root.lugar-en(y - lateral.absolute-position.y - lugares-vista.content-y) : -1;
+        root.obj-lista = x > zona.absolute-position.x && x < zona.absolute-position.x + zona.width && y > zona.absolute-position.y && y < zona.absolute-position.y + zona.height;
+        root.obj-fila = root.obj-lista ? root.en-lista(x - zona.absolute-position.x - root.margen, y - zona.absolute-position.y) : -1;
+        if (root.obj-fila >= 0 && (root.filas[root.obj-fila].clase != 0 || (dentro && root.filas[root.obj-fila].elegida))) { root.obj-fila = -1; }
+    }
+    public function no-apuntar() { root.obj-fila = -1; root.obj-lugar = -1; root.obj-pestana = -1; root.obj-lista = false; root.arrastrando = false; }
+    property <length> margen: root.cuadricula ? 6px : 0px;
+
+    // Marco para elegir varias desde un hueco. En coordenadas de la lista entera.
+    out property <bool> marco;
+    property <bool> marco-suma;
+    property <length> m0x; property <length> m0y; property <length> m1x; property <length> m1y;
+    function seguir-marco(x: length, y: length) {
+        root.m1x = clamp(x, 0px, zona.width); root.m1y = clamp(y, 0px, zona.height) - lista.content-y;
+        root.marcar(min(root.m0x, root.m1x) - root.margen, min(root.m0y, root.m1y), max(root.m0x, root.m1x) - root.margen, max(root.m0y, root.m1y), root.marco-suma);
+    }
+    // Cerca del borde, la lista se mueve sola.
+    property <length> raton-y;
+    Timer {
+        interval: 16ms;
+        running: (root.marco || (root.arrastrando && root.obj-lista)) && (root.raton-y < 22px || root.raton-y > zona.height - 22px);
+        triggered => {
+            lista.content-y = clamp(lista.content-y + (root.raton-y < 22px ? 9px : -9px), min(0px, lista.visible-height - root.renglones * root.alto), 0px);
+            if (root.marco) { root.seguir-marco(root.m1x, root.raton-y); }
+        }
+    }
+
+    out property <length> libre-desde: 54px + root.pestanas.length * root.ancho-pestana;
+    out property <length> libre-hasta: root.width - 138px - act-ancho;
+    changed libre-desde => { root.zona-barra(); }
+    changed libre-hasta => { root.zona-barra(); }
+    property <bool> tapa: menu.abierto || visor.abierto || root.preguntando || ayuda.abierta;
+    changed tapa => { root.tapada(root.tapa); }
+
+    forward-focus: teclas;
+
+    raiz := FocusScope {
+        focus-on-click: false;
+        // Se mira aqui antes que en las cajas de texto, para que los atajos sirvan siempre.
+        capture-key-pressed(e) => {
+            if (menu.abierto) {
+                if (e.text == Key.DownArrow || e.text == Key.Tab) { menu.mover(1); }
+                else if (e.text == Key.UpArrow || e.text == Key.Backtab) { menu.mover(-1); }
+                else if (e.text == Key.Return || e.text == " ") { menu.aceptar(); }
+                else if (e.text == Key.Escape || e.text == Key.F10 || e.text == Key.Menu) { menu.abierto = false; }
+                return accept;
+            }
+            if (root.preguntando) {
+                if (e.text == Key.Return) { root.preguntando = false; root.confirmado(); }
+                else if (e.text == Key.Escape) { root.preguntando = false; }
+                return accept;
+            }
+            if (ayuda.abierta) {
+                if (e.text == Key.Escape || e.text == Key.F1 || e.text == Key.Return || e.text == " ") { ayuda.abierta = false; }
+                else if (e.text == Key.DownArrow || e.text == Key.PageDown) { ayuda.correr(-90px); }
+                else if (e.text == Key.UpArrow || e.text == Key.PageUp) { ayuda.correr(90px); }
+                return accept;
+            }
+            if (visor.abierto) {
+                if (e.text == Key.Escape || e.text == " " || e.text == Key.Backspace) { if (e.text == Key.Escape && root.completa) { root.alternar-completa(); } else { root.foto-cerrar(); } }
+                else if (e.text == Key.RightArrow || e.text == Key.PageDown || e.text == Key.DownArrow) { root.foto-otra(1); }
+                else if (e.text == Key.LeftArrow || e.text == Key.PageUp || e.text == Key.UpArrow) { root.foto-otra(-1); }
+                else if (e.text == "+" || e.text == "=") { visor.acercar(1.4); }
+                else if (e.text == "-") { visor.acercar(0.7143); }
+                else if (e.text == "0") { visor.ajustar(); }
+                else if (e.text == "1") { visor.real(); }
+                else if (e.text.to-lowercase() == "r") { root.foto-girar(); }
+                else if (e.text == Key.F11 || e.text.to-lowercase() == "f") { root.alternar-completa(); }
+                else if (e.text == Key.Delete) { root.foto-borrar(); }
+                else if (e.text == Key.Return) { root.foto-fuera(); }
+                else if (e.modifiers.control && e.text.to-lowercase() == "d") { root.hacer(25); }
+                return accept;
+            }
+            if (caja-nombre.has-focus) {
+                if (e.text == Key.Escape) { root.renombrando = false; teclas.focus(); return accept; }
+                if (e.text == Key.Tab || e.text == Key.Backtab || e.text == Key.F2) { return accept; }
+                return reject;
+            }
+            if (e.modifiers.control && !e.modifiers.alt) {
+                if (e.modifiers.shift && e.text.to-lowercase() == "f") { if (!root.hondo) { root.alternar-hondo(); } caja-filtro.focus(); caja-filtro.select-all(); return accept; }
+                if (e.modifiers.shift && e.text.to-lowercase() == "n") { root.nuevo(true); return accept; }
+                if (e.modifiers.shift && e.text.to-lowercase() == "t") { root.reabrir-pestana(); return accept; }
+                if (e.text.to-lowercase() == "n") { root.otra-ventana(); return accept; }
+                if (e.text.to-lowercase() == "b") { root.ver-lateral = !root.ver-lateral; root.medidas-cambiadas(); return accept; }
+                if (e.text == Key.Return && !caja-ruta.has-focus) { if (root.elegido >= 0) { root.abrir-aparte(root.elegido); } return accept; }
+                if (e.text.to-lowercase() == "l") { root.editar-ruta(); return accept; }
+                if (e.text.to-lowercase() == "f") { caja-filtro.focus(); caja-filtro.select-all(); return accept; }
+                if (e.text.to-lowercase() == "t") { root.nueva-pestana(); return accept; }
+                if (e.text.to-lowercase() == "w") { root.cerrar-pestana(root.pestana); return accept; }
+                if (e.text.to-lowercase() == "h") { root.alternar-ocultos(); return accept; }
+                if (e.text.to-lowercase() == "d") { root.hacer(25); return accept; }
+                if (e.text == "1") { if (root.cuadricula) { root.alternar-vista(); } return accept; }
+                if (e.text == "2") { if (!root.cuadricula) { root.alternar-vista(); } return accept; }
+                if (e.text == "+" || e.text == "=") { root.cambiar-mosaico(1); return accept; }
+                if (e.text == "-") { root.cambiar-mosaico(-1); return accept; }
+                if (e.text == Key.Tab && !e.modifiers.shift) { root.cambiar-pestana(mod(root.pestana + 1, root.pestanas.length)); return accept; }
+                if (e.text == Key.Backtab || e.text == Key.Tab) { root.cambiar-pestana(mod(root.pestana + root.pestanas.length - 1, root.pestanas.length)); return accept; }
+                return reject;
+            }
+            if (e.modifiers.alt && !e.modifiers.control) {
+                if (e.text == Key.LeftArrow) { root.atras(); return accept; }
+                if (e.text == Key.RightArrow) { root.adelante(); return accept; }
+                if (e.text == Key.UpArrow) { root.subir(); return accept; }
+                if (e.text == Key.Return) { root.hacer(15); return accept; }
+                if (e.text.to-lowercase() == "d") { root.editar-ruta(); return accept; }
+                return reject;
+            }
+            if (e.text == Key.F1) { root.ver-ayuda(); return accept; }
+            if (e.text == Key.F5) { otra-vez.girar(); root.recargar(); return accept; }
+            if (e.text == Key.F4) { root.editar-ruta(); return accept; }
+            if (e.text == Key.F3) { root.ver-vista = !root.ver-vista; return accept; }
+            if (e.text == Key.F11) { root.alternar-completa(); return accept; }
+            if (caja-ruta.has-focus) {
+                if (e.text == Key.Escape) { root.editando = false; teclas.focus(); return accept; }
+                if (e.text == Key.Tab || e.text == Key.Backtab) { root.completar(caja-ruta.text, e.text == Key.Backtab || e.modifiers.shift); return accept; }
+                return reject;
+            }
+            if (e.text == Key.F2) { root.empezar-renombre(); return accept; }
+            if (e.text == Key.DownArrow) { teclas.focus(); root.mover(root.elegido < 0 ? 0 : root.elegido + root.cols, e.modifiers.shift, false); return accept; }
+            if (e.text == Key.UpArrow) { teclas.focus(); root.mover(root.elegido < root.cols ? (root.cuadricula ? root.elegido : 0) : root.elegido - root.cols, e.modifiers.shift, false); return accept; }
+            if (e.text == Key.PageDown) { root.mover(root.elegido + root.salto(), e.modifiers.shift, false); return accept; }
+            if (e.text == Key.PageUp) { root.mover(root.elegido - root.salto(), e.modifiers.shift, false); return accept; }
+            if (e.text == Key.Return) {
+                if (root.elegido >= 0) { root.abrir(root.elegido); }
+                else if (caja-filtro.text != "" && root.filas.length > 0) { root.abrir(0); }
+                return accept;
+            }
+            if (e.text == Key.Escape) {
+                if (caja-filtro.text != "") { caja-filtro.text = ""; root.filtrar(""); }
+                else if (root.mirada != "") { root.cerrar-mirada(); }
+                else if (root.completa) { root.alternar-completa(); }
+                teclas.focus(); return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            x: 0; y: 0; width: root.width; height: root.height;
+            opacity: root.v-inicio;
+            visible: !visor.tapa;
+
+            // Pestanas y botones de la ventana, en la misma barra
+            Rectangle {
+                height: root.alto-barra;
+                // De aqui se agarra la ventana. En Windows lo hace el sistema (src/ventana.rs).
+                WindowMoveArea { }
+                Rectangle {
+                    x: 12px + root.pestana * root.ancho-pestana; y: 8px; width: root.ancho-pestana - 4px; height: 34px;
+                    border-radius: 10px; background: Tema.panel; border-width: 1px; border-color: Tema.linea;
+                    animate x { duration: 240ms; easing: spring(0.2); }
+                }
+                for p[i] in root.pestanas : Pestana {
+                    x: 12px + i * root.ancho-pestana; y: 8px; width: root.ancho-pestana - 4px; height: 34px;
+                    animate x { duration: 240ms; easing: spring(0.15); }
+                    nombre: p; actual: i == root.pestana; sola: root.pestanas.length == 1; destino: i == root.obj-pestana;
+                    elegir => { root.cambiar-pestana(i); }
+                    cerrar => { root.cerrar-pestana(i); }
+                    menu(x, y) => { root.menu-pestana(i, x, y); }
+                    arrastrada(x) => { root.mover-pestana(root.pestana, clamp(floor((x - 12px) / root.ancho-pestana), 0, root.pestanas.length - 1)); }
+                }
+                Boton {
+                    x: 14px + root.pestanas.length * root.ancho-pestana; y: 8px;
+                    animate x { duration: 240ms; easing: spring(0.2); }
+                    icono: Iconos.mas; nombre: "Nueva pestaña"; atajo: "Ctrl+T"; pulsado => { root.nueva-pestana(); }
+                }
+                // Entre pestana y pestana: su tamano.
+                for p[i] in root.pestanas : Asa {
+                    x: 12px + (i + 1) * root.ancho-pestana - 6.5px; y: 8px; height: 34px; alto: 22px; nombre: "Ancho de las pestañas";
+                    empieza => { root.d0 = root.ancho-pestana; }
+                    mueve(d) => { root.p-elegido = clamp(root.d0 + d / (i + 1), 90px, 420px); }
+                    fin => { root.medidas-cambiadas(); }
+                    doble => { root.p-elegido = 210px; }
+                }
+                // Hay una version nueva
+                Rectangle {
+                    property <float> v: root.act > 0 ? 1 : 0;
+                    animate v { duration: 520ms; easing: spring(0.35); }
+                    visible: self.v > 0.01; opacity: clamp(self.v, 0, 1);
+                    property <float> cerca: av.has-hover && root.act == 1 ? 1 : 0;
+                    animate cerca { duration: 240ms; easing: spring(0.4); }
+                    x: root.width - 138px - 128px + 40px * (1 - self.v); y: 7px - self.cerca * 1px; width: 122px; height: 26px; border-radius: 13px; clip: true;
+                    background: #125c33;
+                    accessible-role: button; accessible-label: "Actualizar"; accessible-action-default => { root.actualizar(); }
+                    // Lo que lleva bajado
+                    Rectangle {
+                        x: 0; width: parent.width * (root.act == 2 ? clamp(root.act-parte, 0.04, 1) : 1); background: #1a8a49;
+                        animate width { duration: 200ms; easing: ease-out; }
+                    }
+                    Rectangle { background: #ffffff; opacity: parent.cerca * 0.1; }
+                    HorizontalLayout {
+                        alignment: center; spacing: 6px;
+                        if root.act == 1 : VerticalLayout { alignment: center; Icono { width: 15px; height: 15px; n: 15; tinte: #ffffff; } }
+                        Text {
+                            text: root.act == 2 ? "Bajando " + round(root.act-parte * 100) + " %" : root.act == 3 ? "Reiniciando…" : "Actualizar";
+                            color: #ffffff; font-size: 12px; font-weight: 700; vertical-alignment: center;
+                        }
+                    }
+                    av := TouchArea {
+                        mouse-cursor: root.act == 1 ? pointer : default;
+                        changed has-hover => { if (self.has-hover && root.act == 1) { Pista.entra(root.act-pista, self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height); } else { Pista.sale(root.act-pista); } }
+                        clicked => { Pista.sale(root.act-pista); root.actualizar(); }
+                    }
+                }
+                HorizontalLayout {
+                    x: root.width - 138px; y: 0; width: 138px; height: 36px;
+                    Boton-ventana { icono: Iconos.minimizar; nombre: "Minimizar"; pulsado => { root.minimizar(); } }
+                    Boton-ventana { icono: root.maximizada ? Iconos.restaurar : Iconos.maximizar; nombre: root.maximizada ? "Restaurar" : "Maximizar"; pulsado => { root.maximizar(); } }
+                    Boton-ventana { icono: Iconos.cerrar; nombre: "Cerrar"; cierra: true; pulsado => { root.cerrar(); } }
+                }
+            }
+
+            // Barra de herramientas
+            HorizontalLayout {
+                height: 42px; padding-left: 12px; padding-right: 12px; padding-bottom: 8px; spacing: 3px;
+                Boton { icono: Iconos.atras; nombre: "Atrás"; atajo: "Alt+←"; empuje-x: -2px; activo: root.puede-atras || root.mirada != ""; pulsado => { root.atras(); } otro(x, y) => { root.menu-historial(true, x, y); } }
+                Boton { icono: Iconos.adelante; nombre: "Adelante"; atajo: "Alt+→"; empuje-x: 2px; activo: root.puede-adelante; pulsado => { root.adelante(); } otro(x, y) => { root.menu-historial(false, x, y); } }
+                Boton { icono: Iconos.arriba; nombre: "Subir una carpeta"; atajo: "Alt+↑"; empuje-y: -2px; activo: root.puede-subir; pulsado => { root.subir(); } }
+                otra-vez := Boton { icono: Iconos.recargar; giro: Iconos.giro; nombre: "Recargar"; atajo: "F5"; pulsado => { root.recargar(); } }
+                Rectangle { width: 5px; }
+                Rectangle {
+                    horizontal-stretch: 3; min-width: 100px;
+                    if !root.editando : Rectangle {
+                        border-radius: 10px; background: Tema.panel; clip: true;
+                        border-width: 1px; border-color: rt.has-hover ? Tema.tenue.with-alpha(0.5) : Tema.linea;
+                        animate border-color { duration: 160ms; }
+                        rt := TouchArea { mouse-cursor: text; clicked => { root.editar-ruta(); } }
+                        // Si no cabe, se ve el final, que es donde estas.
+                        tira := HorizontalLayout {
+                            x: min(6px, parent.width - self.preferred-width - 8px); y: 0;
+                            width: self.preferred-width; height: parent.height;
+                            animate x { duration: 240ms; easing: spring(0.1); }
+                            for m[i] in root.migas : Miga {
+                                nombre: m; primera: i == 0; ultima: i == root.migas.length - 1;
+                                pulsada => { root.ir-miga(i); teclas.focus(); }
+                                hermanas(x, y) => { root.menu-hijas(i - 1, x, y); }
+                            }
+                        }
+                        Rectangle {
+                            x: 1px; y: 1px; width: 26px; height: parent.height - 2px; border-radius: 9px;
+                            background: @linear-gradient(90deg, Tema.panel 25%, Tema.panel.with-alpha(0) 100%);
+                            opacity: tira.x < 0px ? 1 : 0;
+                            animate opacity { duration: 200ms; }
+                        }
+                    }
+                    caja-ruta := Caja {
+                        x: 0; width: 100%; visible: root.editando;
+                        pista: "Escribe una carpeta, por ejemplo %APPDATA%";
+                        accepted(t) => { root.editando = false; teclas.focus(); root.ir(t); }
+                    }
+                }
+                Rectangle { width: 5px; }
+                caja-filtro := Caja {
+                    width: self.has-focus || self.text != "" ? min(290px, root.width * 0.28) : min(220px, root.width * 0.24);
+                    animate width { duration: 260ms; easing: spring(0.15); }
+                    icono: Iconos.buscar; pista: root.hondo ? "Buscar en subcarpetas" : "Filtrar esta carpeta";
+                    extra: Iconos.subcarpetas; extra-nombre: "Buscar también en subcarpetas"; extra-marcado: root.hondo;
+                    extra-pulsado => { root.alternar-hondo(); caja-filtro.focus(); }
+                    menu: Iconos.embudo; menu-nombre: "Filtrar por tipo, fecha o tamaño";
+                    menu-pulsado => { root.menu-filtros(self.absolute-position.x + self.width - 262px, self.absolute-position.y + self.height + 4px); }
+                    changed has-focus => { if (self.has-focus) { root.editando = false; } }
+                    edited(t) => { root.filtrar(t); }
+                }
+                Rectangle { width: 5px; }
+                Boton { icono: root.cuadricula ? Iconos.filas : Iconos.cuadricula; nombre: root.cuadricula ? "Ver como lista" : "Ver como cuadrícula"; atajo: root.cuadricula ? "Ctrl+1" : "Ctrl+2"; pulsado => { root.alternar-vista(); } }
+                Boton { icono: Iconos.barras; nombre: "Qué ocupa más"; marcado: root.pesos && root.mirada == ""; pulsado => { root.alternar-pesos(); } }
+                Boton { icono: Iconos.panel; nombre: "Vista previa"; atajo: "F3"; marcado: root.ver-vista; pulsado => { root.ver-vista = !root.ver-vista; } }
+                mas := Boton { icono: Iconos.puntos; nombre: "Más"; pulsado => { root.menu-mas(self.absolute-position.x + 34px - 262px, self.absolute-position.y + 38px); } }
+            }
+
+            cuerpo := Rectangle {
+              vertical-stretch: 1;
+              HorizontalLayout {
+                padding-left: 12px; padding-right: 12px;
+
+                // Lugares y discos
+                lateral := Rectangle {
+                    property <float> abierto: root.ver-lateral ? 1 : 0;
+                    animate abierto { duration: 260ms; easing: ease-out; }
+                    width: root.ancho-lateral * self.abierto; clip: true;
+                    lugares-vista := ScrollView {
+                        x: root.ancho-lateral * (lateral.abierto - 1); y: 0; width: root.ancho-lateral - 4px; height: parent.height;
+                        content-width: root.ancho-lateral - 8px;
+                        content-height: root.lugares.length == 0 ? 0px : root.lugares[root.lugares.length - 1].y + 62px;
+                        horizontal-scrollbar-policy: always-off;
+                        Rectangle {
+                            x: 0; width: root.ancho-lateral - 12px; border-radius: 10px; background: Tema.elegido;
+                            y: root.lugar >= 0 ? root.lugares[root.lugar].y : 0px;
+                            height: root.lugar >= 0 && root.lugares[root.lugar].disco ? 54px : 34px;
+                            opacity: root.lugar >= 0 ? 1 : 0;
+                            animate y, height { duration: 220ms; easing: spring(0.2); }
+                            animate opacity { duration: 140ms; }
+                        }
+                        for t in root.rotulos : Text { x: 12px; y: t.y; text: t.texto; color: Tema.tenue; font-size: 11px; font-weight: 600; }
+                        for l[i] in root.lugares : Sitio {
+                            x: 0; y: l.y; width: root.ancho-lateral - 12px;
+                            l: l; i: i; actual: i == root.lugar; destino: i == root.obj-lugar;
+                            pulsado(aparte) => { root.ir-lugar(i, aparte); teclas.focus(); }
+                            lateral(atras) => { if (atras) { root.atras(); } else { root.adelante(); } }
+                            menu(x, y) => { root.menu-lugar(i, x, y); }
+                        }
+                    }
+                }
+
+                // Lista
+                teclas := FocusScope {
+                    horizontal-stretch: 1;
+                    changed has-focus => { if (self.has-focus) { root.editando = false; root.acabar-nombre(true); } }
+                    key-pressed(e) => {
+                        if (e.modifiers.control && !e.modifiers.alt) {
+                            if (e.text.to-lowercase() == "a") { root.elegir-todo(); return accept; }
+                            if (e.text.to-lowercase() == "c") { root.hacer(e.modifiers.shift ? 13 : 4); return accept; }
+                            if (e.text.to-lowercase() == "i") { root.hacer(41); return accept; }
+                            if (e.text.to-lowercase() == "y" || (e.text.to-lowercase() == "z" && e.modifiers.shift)) { root.rehacer(); return accept; }
+                            if (e.text.to-lowercase() == "x") { root.hacer(5); return accept; }
+                            if (e.text.to-lowercase() == "v") { root.hacer(6); return accept; }
+                            if (e.text.to-lowercase() == "z") { root.deshacer(); return accept; }
+                            if (e.text == " ") { root.alternar-elegida(root.elegido); return accept; }
+                        }
+                        if (e.text == Key.Home) { root.mover(0, e.modifiers.shift, false); return accept; }
+                        if (e.text == Key.End) { root.mover(root.filas.length - 1, e.modifiers.shift, false); return accept; }
+                        if (e.text == Key.RightArrow && root.cuadricula) { root.mover(root.elegido + 1, e.modifiers.shift, false); return accept; }
+                        if (e.text == Key.LeftArrow && root.cuadricula) { root.mover(root.elegido - 1, e.modifiers.shift, false); return accept; }
+                        if (e.text == Key.Backspace) { root.subir(); return accept; }
+                        if (e.text == Key.Delete) { root.hacer(e.modifiers.shift ? 10 : 9); return accept; }
+                        if (e.text == Key.Menu || (e.text == Key.F10 && e.modifiers.shift)) {
+                            root.menu-lista(zona.absolute-position.x + (root.elegido < 0 ? 60px : mod(root.elegido, root.cols) * root.celda-w + 60px),
+                                zona.absolute-position.y + (root.elegido < 0 ? 40px : (floor(root.elegido / root.cols) + 1) * root.alto + lista.content-y));
+                            return accept;
+                        }
+                        if (e.text == " " && caja-filtro.text == "") { root.hacer(1); return accept; }
+                        // Escribir en la lista empieza a filtrar. Control y Alt juntos son AltGr: @ # [ ]
+                        if (e.modifiers.control == e.modifiers.alt && !e.modifiers.meta && root.es-texto(e.text)) {
+                            caja-filtro.text = caja-filtro.text + e.text;
+                            caja-filtro.focus();
+                            caja-filtro.al-final();
+                            root.filtrar(caja-filtro.text);
+                            return accept;
+                        }
+                        return reject;
+                    }
+                    Rectangle {
+                        background: Tema.panel; border-radius: 14px; clip: true;
+                        border-width: root.obj-lista && root.obj-fila < 0 && !root.arrastrando ? 2px : 1px;
+                        border-color: root.obj-lista && root.obj-fila < 0 && !root.arrastrando ? Tema.acento : Tema.linea;
+                        VerticalLayout {
+                            // Que se esta viendo, cuando no es la carpeta tal cual.
+                            if root.mirada != "" : Rectangle {
+                                height: 46px; background: Tema.elegido.with-alpha(0.45);
+                                property <float> v;
+                                animate v { duration: 260ms; easing: ease-out; }
+                                init => { v = 1; }
+                                HorizontalLayout {
+                                    x: -14px * (1 - parent.v); opacity: parent.v;
+                                    padding-left: 18px; padding-right: 10px; padding-top: 6px; padding-bottom: 6px; spacing: 10px;
+                                    VerticalLayout { alignment: center; width: 18px; Icono { width: 18px; height: 18px; n: root.mirada-icono; tinte: Tema.acento; } }
+                                    Text { text: root.mirada; color: Tema.texto; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 40px; }
+                                    if root.mirada-copias && root.filas.length > 0 : Accion { icono: Iconos.visto; texto: "Elegir las copias"; pulsada => { root.elegir-copias(); } }
+                                    Accion { icono: Iconos.cerrar; texto: "Volver"; pulsada => { root.cerrar-mirada(); } }
+                                }
+                            }
+                            cabeza := Rectangle {
+                                height: 34px;
+                                TouchArea { pointer-event(ev) => { if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.right) { root.menu-columnas(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } } }
+                                HorizontalLayout {
+                                    padding-top: 3px; padding-left: 48px; padding-right: 24px; spacing: 11px;
+                                    Columna { horizontal-stretch: 1; texto: "Nombre"; actual: root.orden == 0; baja: root.baja; pulsado => { root.ordenar(0); } menu(x, y) => { root.menu-columnas(x, y); } }
+                                    if root.ver-fecha : Columna { width: root.c-fecha; texto: "Modificado"; actual: root.orden == 1; baja: root.baja; pulsado => { root.ordenar(1); } menu(x, y) => { root.menu-columnas(x, y); } }
+                                    if root.ver-creada : Columna { width: root.c-creada; texto: "Creado"; actual: root.orden == 4; baja: root.baja; pulsado => { root.ordenar(4); } menu(x, y) => { root.menu-columnas(x, y); } }
+                                    if root.ver-tipo : Columna { width: root.c-tipo; texto: "Tipo"; actual: root.orden == 2; baja: root.baja; pulsado => { root.ordenar(2); } menu(x, y) => { root.menu-columnas(x, y); } }
+                                    if root.ver-tam : Columna { width: root.w-tam; texto: "Tamaño"; derecha: true; actual: root.orden == 3; baja: root.baja; pulsado => { root.ordenar(3); } menu(x, y) => { root.menu-columnas(x, y); } }
+                                }
+                                if root.ver-fecha && !root.cuadricula : Asa {
+                                    x: root.x-fecha - 10px; height: 34px; alto: 18px; nombre: "Ancho de Modificado";
+                                    empieza => { root.agarrar(0, 1); } mueve(d) => { root.repartir(0, 1, d); } fin => { root.medidas-cambiadas(); } doble => { root.anchos-normales(); }
+                                }
+                                if root.ver-creada && !root.cuadricula : Asa {
+                                    property <int> antes: root.ver-fecha ? 1 : 0;
+                                    x: root.x-creada - 10px; height: 34px; alto: 18px; nombre: "Ancho de Creado";
+                                    empieza => { root.agarrar(self.antes, 4); } mueve(d) => { root.repartir(self.antes, 4, d); } fin => { root.medidas-cambiadas(); } doble => { root.anchos-normales(); }
+                                }
+                                if root.ver-tipo && !root.cuadricula : Asa {
+                                    property <int> antes: root.ver-creada ? 4 : root.ver-fecha ? 1 : 0;
+                                    x: root.x-tipo - 10px; height: 34px; alto: 18px; nombre: "Ancho de Tipo";
+                                    empieza => { root.agarrar(self.antes, 2); } mueve(d) => { root.repartir(self.antes, 2, d); } fin => { root.medidas-cambiadas(); } doble => { root.anchos-normales(); }
+                                }
+                                if root.ver-tam && !root.cuadricula : Asa {
+                                    property <int> antes: root.ver-tipo ? 2 : root.ver-creada ? 4 : root.ver-fecha ? 1 : 0;
+                                    x: root.x-tam - 10px; height: 34px; alto: 18px; nombre: "Ancho de Tamaño";
+                                    empieza => { root.agarrar(self.antes, 3); } mueve(d) => { root.repartir(self.antes, 3, d); } fin => { root.medidas-cambiadas(); } doble => { root.anchos-normales(); }
+                                }
+                            }
+                            Rectangle {
+                                height: 1px; background: Tema.linea;
+                                if root.tarda || root.buscando : Rectangle {
+                                    height: 2px; width: parent.width * 0.3;
+                                    x: (parent.width + self.width) * mod(animation-tick(), 1100ms) / 1100ms - self.width;
+                                    background: @linear-gradient(90deg, Tema.acento, Tema.acento2);
+                                }
+                            }
+                            zona := Rectangle {
+                                vertical-stretch: 1; clip: true;
+                                // Donde no hay filas: quitar la seleccion, elegir con un marco, y los botones laterales del raton.
+                                fondo := TouchArea {
+                                    pointer-event(ev) => {
+                                        if (ev.kind == PointerEventKind.down) {
+                                            teclas.focus();
+                                            if (ev.button == PointerEventButton.back) { root.atras(); }
+                                            else if (ev.button == PointerEventButton.forward) { root.adelante(); }
+                                            else {
+                                                root.marco-suma = ev.modifiers.control || ev.modifiers.shift;
+                                                if (!root.marco-suma) { root.poner-elegido(-1); root.pulsar(-1, false, false, false); }
+                                                root.m0x = self.mouse-x; root.m0y = self.mouse-y - lista.content-y;
+                                            }
+                                        }
+                                        if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                                            if (root.marco) { root.marco = false; root.fin-marco(); }
+                                            else if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.right) { root.menu-lista(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+                                        }
+                                    }
+                                    moved => {
+                                        if (self.pressed) {
+                                            root.raton-y = self.mouse-y;
+                                            if (abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y) > 6px) { root.marco = true; }
+                                            if (root.marco) { root.seguir-marco(self.mouse-x, self.mouse-y); }
+                                        }
+                                    }
+                                    scroll-event(ev) => { if (ev.modifiers.control && ev.delta-y != 0) { root.cambiar-mosaico(ev.delta-y > 0 ? 1 : -1); return accept; } reject }
+                                }
+                                lista := ListView {
+                                    opacity: root.tarda ? 0.35 : 1;
+                                    animate opacity { duration: 160ms; }
+                                    for r in root.renglones : renglon := Rectangle {
+                                        height: root.alto;
+                                        property <float> t: Mov.turno(root.avance, (r + lista.content-y / root.alto) * (root.cuadricula ? 3 : 1));
+                                        property <float> e: Mov.sale(self.t);
+                                        for c in root.cols : celda := Rectangle {
+                                            property <int> i: r * root.cols + c;
+                                            property <Fila> f: root.filas[self.i];
+                                            x: root.margen + c * root.celda-w; width: root.celda-w;
+                                            visible: self.i < root.filas.length;
+                                            accessible-role: list-item;
+                                            accessible-label: self.f.nombre;
+                                            accessible-item-selected: self.f.elegida;
+                                            accessible-item-index: self.i;
+                                            accessible-action-default => { root.poner-elegido(self.i); root.elegir(self.i, false, false); }
+                                            // Los repetidos van por grupos: uno con fondo, el siguiente sin el.
+                                            if self.f.titulo != "" && self.i > 0 && !root.cuadricula : Rectangle { x: 18px; y: 0; width: parent.width - 42px; height: 1px; background: Tema.linea; }
+                                            if self.f.banda && !root.cuadricula : Rectangle { x: 6px; width: parent.width - 12px; background: Tema.alto.with-alpha(0.75); }
+                                            // La marca aparece en el acto y se apaga poco a poco: al ir rapido deja estela.
+                                            Rectangle {
+                                                x: 6px; width: parent.width - 12px; y: root.cuadricula ? 3px : 0px; height: parent.height - 2 * self.y;
+                                                border-radius: root.cuadricula ? 12px : 9px; background: Tema.encima;
+                                                opacity: ft.has-hover && !root.arrastrando && !root.marco ? 1 : 0;
+                                                animate opacity { duration: ft.has-hover ? 30ms : 220ms; easing: ease-out; }
+                                            }
+                                            Rectangle {
+                                                property <bool> objetivo: root.obj-fila == celda.i;
+                                                x: 6px; width: parent.width - 12px; y: root.cuadricula ? 3px : 0px; height: parent.height - 2 * self.y;
+                                                border-radius: root.cuadricula ? 12px : 9px; background: Tema.elegido;
+                                                border-width: self.objetivo ? 1.5px : 0px; border-color: Tema.acento;
+                                                opacity: celda.f.elegida || self.objetivo ? 1 : 0;
+                                                animate opacity { duration: celda.f.elegida || self.objetivo ? 30ms : 200ms; easing: ease-out; }
+                                                if !root.cuadricula : Rectangle {
+                                                    x: 0px; width: 3px; height: celda.f.elegida ? 16px : 4px; border-radius: 1.5px;
+                                                    background: @linear-gradient(180deg, Tema.acento, Tema.acento2);
+                                                    animate height { duration: 260ms; easing: spring(0.4); }
+                                                }
+                                            }
+                                            if root.elegido == self.i && !self.f.elegida && teclas.has-focus : Rectangle {
+                                                x: 6px; width: parent.width - 12px; y: root.cuadricula ? 3px : 0px; height: parent.height - 2 * self.y;
+                                                border-radius: root.cuadricula ? 12px : 9px; border-width: 1px; border-color: Tema.acento;
+                                            }
+                                            ft := TouchArea {
+                                                property <bool> arrastra;
+                                                pointer-event(ev) => {
+                                                    if (ev.kind == PointerEventKind.down) {
+                                                        self.arrastra = false;
+                                                        teclas.focus();
+                                                        if (ev.button == PointerEventButton.back) { root.atras(); }
+                                                        else if (ev.button == PointerEventButton.forward) { root.adelante(); }
+                                                        else if (ev.button == PointerEventButton.middle) { root.abrir-aparte(celda.i); }
+                                                        else {
+                                                            root.poner-elegido(celda.i);
+                                                            root.pulsar(celda.i, ev.button == PointerEventButton.right, ev.modifiers.control, ev.modifiers.shift);
+                                                        }
+                                                    } else if (ev.kind == PointerEventKind.up) {
+                                                        if (self.arrastra) { self.arrastra = false; root.arrastrando = false; root.soltar(root.obj-fila, root.obj-lugar, root.obj-pestana, ev.modifiers.control, ev.modifiers.shift); root.no-apuntar(); }
+                                                        else if (ev.button == PointerEventButton.right) { root.menu-lista(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+                                                        else if (ev.button == PointerEventButton.left) { root.soltada(celda.i); }
+                                                    } else if (ev.kind == PointerEventKind.cancel) { self.arrastra = false; root.no-apuntar(); }
+                                                }
+                                                moved => {
+                                                    if (self.pressed && !self.arrastra && celda.f.elegida && abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y) > 9px) { self.arrastra = true; root.arrastrando = true; }
+                                                    if (self.arrastra) {
+                                                        root.raton-y = self.absolute-position.y + self.mouse-y - zona.absolute-position.y;
+                                                        root.apuntar(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, true);
+                                                        if (root.arr-x < 0px || root.arr-y < 0px || root.arr-x > root.width || root.arr-y > root.height) { self.arrastra = false; root.no-apuntar(); root.sacar(); }
+                                                    }
+                                                }
+                                                scroll-event(ev) => { if (ev.modifiers.control && ev.delta-y != 0) { root.cambiar-mosaico(ev.delta-y > 0 ? 1 : -1); return accept; } reject }
+                                            }
+                                            if !root.cuadricula : HorizontalLayout {
+                                                x: root.sentido * 26px * (1 - renglon.e); y: root.sentido == 0 ? 7px * (1 - renglon.e) : 0px;
+                                                width: parent.width; height: parent.height;
+                                                opacity: renglon.t * (celda.f.cortada ? 0.45 : 1);
+                                                padding-left: 18px; padding-right: 24px; spacing: 11px;
+                                                VerticalLayout { width: 19px; alignment: center; Icono { n: Iconos.clases + celda.f.clase; opacity: celda.f.oculto ? 0.5 : 1; } }
+                                                if celda.f.carpeta == "" : Text { horizontal-stretch: 1; text: celda.f.nombre; color: celda.f.oculto ? Tema.tenue : Tema.texto; vertical-alignment: center; overflow: elide; }
+                                                if celda.f.carpeta != "" : HorizontalLayout {
+                                                    horizontal-stretch: 1; spacing: 9px;
+                                                    Text { text: celda.f.nombre; color: Tema.texto; vertical-alignment: center; overflow: elide; }
+                                                    Text { horizontal-stretch: 1; text: celda.f.carpeta; color: Tema.tenue; font-size: 11px; vertical-alignment: center; overflow: elide; min-width: 30px; }
+                                                }
+                                                if celda.f.titulo != "" : Text { text: celda.f.titulo; color: Tema.acento; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                                                if root.ver-fecha : Text { width: root.c-fecha; text: celda.f.fecha; color: Tema.tenue; vertical-alignment: center; overflow: elide; }
+                                                if root.ver-creada : Text { width: root.c-creada; text: celda.f.creada; color: Tema.tenue; vertical-alignment: center; overflow: elide; }
+                                                if root.ver-tipo : Text { width: root.c-tipo; text: celda.f.tipo; color: Tema.tenue; vertical-alignment: center; overflow: elide; }
+                                                if root.pesos : Rectangle {
+                                                    width: 63px;
+                                                    Rectangle {
+                                                        height: 6px; border-radius: 3px; background: Tema.linea;
+                                                        Rectangle {
+                                                            property <float> p: celda.f.peso;
+                                                            animate p { duration: 420ms; easing: spring(0); }
+                                                            x: 0; border-radius: 3px; width: parent.width * clamp(self.p, 0, 1); background: @linear-gradient(90deg, Tema.acento, Tema.acento2);
+                                                        }
+                                                    }
+                                                }
+                                                if root.ver-tam : Text { width: root.c-tam; overflow: elide; text: celda.f.tam; color: Tema.tenue; vertical-alignment: center; horizontal-alignment: right; }
+                                            }
+                                            if root.cuadricula : Rectangle {
+                                                y: 8px * (1 - renglon.e);
+                                                opacity: renglon.t * (celda.f.cortada ? 0.45 : 1);
+                                                property <length> caja: root.lado - 14px;
+                                                if !celda.f.hay-mini : Image {
+                                                    y: 10px + (parent.caja - self.height) / 2; width: min(64px, parent.caja * 0.66); height: self.width;
+                                                    source: Iconos.grandes[celda.f.clase]; opacity: celda.f.oculto ? 0.5 : 1; accessible-role: none;
+                                                }
+                                                if celda.f.hay-mini : Image {
+                                                    // A su tamano justo; mientras llega la buena, la de antes estirada.
+                                                    property <float> k: min(1, (parent.caja / 1phx + 0.5) / max(1, max(celda.f.mini.width, celda.f.mini.height)));
+                                                    property <float> v;
+                                                    animate v { duration: 200ms; easing: ease-out; }
+                                                    init => { v = 1; }
+                                                    width: celda.f.mini.width * 1phx * self.k; height: celda.f.mini.height * 1phx * self.k;
+                                                    y: 10px + (parent.caja - self.height) / 2;
+                                                    source: celda.f.mini; opacity: self.v * (celda.f.oculto ? 0.5 : 1); accessible-role: none;
+                                                }
+                                                Text {
+                                                    x: 12px; y: root.lado + 2px; width: parent.width - 24px; height: 35px;
+                                                    text: celda.f.nombre; color: celda.f.oculto ? Tema.tenue : Tema.texto; font-size: 12px;
+                                                    horizontal-alignment: center; wrap: word-wrap; overflow: elide;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if root.marco : Rectangle {
+                                    x: min(root.m0x, root.m1x); width: abs(root.m1x - root.m0x);
+                                    y: min(root.m0y, root.m1y) + lista.content-y; height: abs(root.m1y - root.m0y);
+                                    background: Tema.acento.with-alpha(0.14); border-width: 1px; border-color: Tema.acento.with-alpha(0.7); border-radius: 4px;
+                                }
+                                // Cambiar el nombre, encima de su fila
+                                caja-nombre := Caja {
+                                    visible: root.renombrando;
+                                    x: root.cuadricula ? clamp(root.margen + mod(root.fila-nombre, root.cols) * root.celda-w - 10px, 4px, zona.width - self.width - 4px) : 40px;
+                                    y: floor(root.fila-nombre / root.cols) * root.alto + lista.content-y + (root.cuadricula ? root.lado : -1px);
+                                    width: root.cuadricula ? max(180px, root.celda-w + 20px) : max(180px, min(460px, zona.width - 60px));
+                                    pista: "Nombre";
+                                    accepted => { root.acabar-nombre(true); teclas.focus(); }
+                                    changed has-focus => { if (!self.has-focus && !menu.abierto) { root.acabar-nombre(true); } }
+                                }
+                                // Carpeta vacia, sin resultados o error
+                                if root.aviso != "" : Rectangle {
+                                    property <float> v;
+                                    animate v { duration: 280ms; easing: ease-out; }
+                                    init => { v = 1; }
+                                    opacity: self.v; y: 14px * (1 - self.v); height: parent.height;
+                                    VerticalLayout {
+                                        alignment: center; padding: 30px; spacing: 7px;
+                                        HorizontalLayout {
+                                            alignment: center;
+                                            Rectangle {
+                                                width: 56px; height: 56px; border-radius: 28px; background: Tema.alto;
+                                                Icono { width: 26px; height: 26px; n: root.hay-error ? Iconos.aviso : Iconos.vacio; tinte: root.hay-error ? Tema.error : Tema.tenue; }
+                                            }
+                                        }
+                                        Text { text: root.aviso; horizontal-alignment: center; wrap: word-wrap; color: root.hay-error ? Tema.error : Tema.texto; font-size: 14px; font-weight: 600; }
+                                        if root.aviso-detalle != "" : Text { text: root.aviso-detalle; horizontal-alignment: center; wrap: word-wrap; color: Tema.tenue; }
+                                        if root.aviso-boton != "" : HorizontalLayout {
+                                            alignment: center; padding-top: 8px;
+                                            Boton-dialogo { texto: root.aviso-boton; pulsado => { root.boton-aviso(); } }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        // Con varias elegidas, lo mas usado a mano.
+                        Rectangle {
+                            property <float> v: root.cuantas >= 2 && !root.arrastrando && !root.marco ? 1 : 0;
+                            animate v { duration: 260ms; easing: spring(0.2); }
+                            visible: self.v > 0.01; opacity: clamp(self.v, 0, 1);
+                            x: (parent.width - self.width) / 2; y: parent.height - 52px + 30px * (1 - self.v);
+                            width: acciones.preferred-width; height: 42px; border-radius: 13px;
+                            background: Tema.alto; border-width: 1px; border-color: Tema.linea;
+                            TouchArea { }
+                            acciones := HorizontalLayout {
+                                padding: 4px; spacing: 1px;
+                                Accion { icono: Iconos.copiar; texto: "Copiar"; pulsada => { root.hacer(4); } }
+                                Accion { icono: Iconos.cortar; texto: "Cortar"; pulsada => { root.hacer(5); } }
+                                if root.ancho-lista > 480px : Accion { icono: Iconos.lapiz; texto: "Renombrar"; pulsada => { root.empezar-renombre(); } }
+                                Accion { icono: Iconos.papelera; texto: "Eliminar"; peligro: true; pulsada => { root.hacer(9); } }
+                            }
+                        }
+                    }
+                }
+
+                // Vista previa: el panel se abre y se cierra deslizandose.
+                Rectangle {
+                    property <length> ancho: root.v-ancho;
+                    property <float> abierto: root.vista-abierta ? 1 : 0;
+                    animate abierto { duration: 280ms; easing: spring(0); }
+                    width: (self.ancho + 10px) * self.abierto; clip: true;
+                    if self.abierto > 0.001 : Rectangle {
+                        x: 10px; width: parent.ancho; border-radius: 14px; clip: true;
+                        background: Tema.panel; border-width: 1px; border-color: Tema.linea;
+                        if root.v-nombre == "" : VerticalLayout {
+                            alignment: center; spacing: 8px; padding: 20px;
+                            HorizontalLayout { alignment: center; Icono { width: 30px; height: 30px; n: Iconos.panel; tinte: Tema.tenue; opacity: 0.6; } }
+                            Text { text: "Elige un archivo para verlo aquí"; color: Tema.tenue; wrap: word-wrap; horizontal-alignment: center; }
+                        }
+                        if root.v-nombre != "" : VerticalLayout {
+                            x: 0; y: 12px * (1 - root.v-avance); width: 100%; height: parent.height;
+                            opacity: root.v-avance;
+                            padding: 14px; spacing: 10px;
+                            if root.v-hay-imagen : HorizontalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    // Mientras se arrastra el borde, la de antes encogida; al parar llega una a la medida.
+                                    property <float> k: min(1, (root.v-ancho - 28px) / max(1phx, root.v-imagen.width * 1phx));
+                                    width: root.v-imagen.width * 1phx * self.k; height: root.v-imagen.height * 1phx * self.k;
+                                    accessible-role: button; accessible-label: "Ver en grande"; accessible-action-default => { root.hacer(1); }
+                                    Image { width: 100%; height: 100%; source: root.v-imagen; accessible-role: none; }
+                                    Rectangle {
+                                        x: parent.width - 36px; y: parent.height - 36px; width: 28px; height: 28px; border-radius: 9px; background: #000000a0;
+                                        opacity: iv.has-hover ? 1 : 0; animate opacity { duration: 140ms; }
+                                        Icono { width: 17px; height: 17px; n: Iconos.acercar; tinte: #ffffff; }
+                                    }
+                                    iv := TouchArea { mouse-cursor: pointer; clicked => { root.hacer(1); } }
+                                }
+                            }
+                            if !root.v-hay-imagen : HorizontalLayout {
+                                alignment: start; height: 40px;
+                                Rectangle { width: 40px; border-radius: 11px; background: Tema.alto; Icono { width: 24px; height: 24px; n: Iconos.clases + root.v-clase; } }
+                            }
+                            Text { text: root.v-nombre; color: Tema.texto; font-weight: 600; font-size: 14px; wrap: char-wrap; max-height: 74px; overflow: elide; }
+                            if root.v-datos != "" : Text { text: root.v-datos; color: Tema.tenue; wrap: word-wrap; }
+                            if root.v-texto != "" : Rectangle {
+                                vertical-stretch: 1; min-height: 32px; max-height: vt.preferred-height + 18px; clip: true; border-radius: 10px; background: Tema.alto;
+                                vt := Text { x: 11px; y: 9px; width: parent.width - 22px; text: root.v-texto; color: Tema.texto; font-size: 11px; wrap: char-wrap; }
+                            }
+                            // Se queda con lo que sobre, para que lo de arriba no se separe.
+                            Rectangle { vertical-stretch: 0.001; }
+                        }
+                    }
+                }
+            }
+
+              // Bordes entre los paneles
+              Asa {
+                  x: 12px + root.lat - 6px; y: 0; height: cuerpo.height; alto: 90px; nombre: "Ancho de la barra de la izquierda";
+                  empieza => { root.d0 = root.lat; }
+                  mueve(d) => {
+                      root.ver-lateral = root.d0 + d > 90px;
+                      if (root.ver-lateral) { root.l-elegido = clamp(root.d0 + d, 140px, min(420px, root.width * 0.42)); }
+                  }
+                  fin => { root.medidas-cambiadas(); }
+                  doble => { root.l-elegido = 204px; root.ver-lateral = true; }
+              }
+              if root.vista-abierta : Asa {
+                  x: root.width - 12px - root.v-ancho - 9.5px; y: 0; height: cuerpo.height; alto: 90px; nombre: "Ancho de la vista previa";
+                  empieza => { root.d0 = root.v-ancho; }
+                  mueve(d) => { root.v-elegido = clamp(root.d0 - d, 180px, max(180px, root.width - root.lat - 340px)); }
+                  fin => { root.medidas-cambiadas(); }
+                  doble => { root.v-elegido = 0px; }
+              }
+            }
+
+            // Estado
+            HorizontalLayout {
+                height: 32px; padding-left: 24px; padding-right: 20px; spacing: 14px;
+                Text { text: root.tarda ? "Leyendo…" : root.estado; color: Tema.tenue; font-size: 12px; vertical-alignment: center; overflow: elide; horizontal-stretch: root.seleccion == "" ? 1 : 0; }
+                if root.seleccion != "" : Text { text: root.seleccion; color: Tema.acento; font-size: 12px; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                if root.ocupada != "" : HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 54px; height: 4px; border-radius: 2px; background: Tema.linea; clip: true;
+                            if root.ocupada-parte < 0 : Rectangle { width: 20px; x: 74px * mod(animation-tick(), 1000ms) / 1000ms - 20px; border-radius: 2px; background: Tema.acento; }
+                            if root.ocupada-parte >= 0 : Rectangle {
+                                x: 0; width: parent.width * clamp(root.ocupada-parte, 0, 1); border-radius: 2px; background: Tema.acento;
+                                animate width { duration: 200ms; easing: ease-out; }
+                            }
+                        }
+                    }
+                    Text { text: root.ocupada; color: Tema.texto; font-size: 12px; vertical-alignment: center; }
+                    if root.ocupada-cancelable : VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 20px; height: 20px; border-radius: 6px; background: cn.has-hover ? Tema.linea : transparent;
+                            accessible-role: button; accessible-label: "Cancelar"; accessible-action-default => { root.cancelar(); }
+                            Icono { width: 13px; height: 13px; n: Iconos.cerrar; tinte: Tema.tenue; }
+                            cn := TouchArea { clicked => { root.cancelar(); } }
+                        }
+                    }
+                }
+                if root.memoria != "" : VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 20px; border-radius: 10px; background: Tema.elegido;
+                        HorizontalLayout { padding-left: 9px; padding-right: 9px; Text { text: root.memoria; color: Tema.acento; font-size: 11px; font-weight: 600; vertical-alignment: center; } }
+                    }
+                }
+            }
+        }
+
+        // Lo que se lleva el raton al arrastrar
+        Rectangle {
+            property <float> v: root.arrastrando ? 1 : 0;
+            animate v { duration: root.arrastrando ? 160ms : 110ms; easing: ease-out; }
+            visible: self.v > 0.01; opacity: self.v * 0.96;
+            x: min(root.arr-x + 14px, root.width - self.width - 6px); y: min(root.arr-y + 12px + 8px * (1 - self.v), root.height - 40px);
+            width: min(300px, at.preferred-width + 28px); height: 32px; border-radius: 10px;
+            background: Tema.texto;
+            at := Text { width: parent.width - 28px; text: root.arr-texto; color: Tema.panel; font-size: 12px; font-weight: 600; vertical-alignment: center; overflow: elide; }
+        }
+
+        visor := Visor {
+            x: 0; y: 0; width: root.width; height: root.height;
+            nombre: root.foto-nombre; datos: root.foto-datos; aviso: root.foto-aviso; cargando: root.foto-cargando;
+            varias: root.foto-varias; hay: root.foto-hay; iw: root.foto-w; ih: root.foto-h; version: root.foto-version; completa: root.completa;
+            pintar(x, y, z, w, h, v) => { root.pintar-foto(x, y, z, w, h, v) }
+            cerrar => { root.foto-cerrar(); }
+            otra(d) => { root.foto-otra(d); }
+            girar => { root.foto-girar(); }
+            borrar => { root.foto-borrar(); }
+            fuera => { root.foto-fuera(); }
+            detalle(z) => { root.foto-detalle(z); }
+            alternar-completa => { root.alternar-completa(); }
+            menu(x, y) => { root.foto-menu(x, y); }
+        }
+
+        menu := Menu-flotante {
+            x: 0; y: 0; width: root.width; height: root.height;
+            opciones: root.opciones; alto-total: root.menu-alto; fila: root.menu-fila;
+            elegida(id) => { root.del-menu(id); }
+        }
+
+        ayuda := Ayuda { version: root.version; x: 0; y: 0; width: root.width; height: root.height; }
+
+        // Pregunta
+        if root.preguntando : Rectangle {
+            property <float> v;
+            animate v { duration: 200ms; easing: ease-out; }
+            init => { v = 1; }
+            background: #00000080; opacity: self.v;
+            TouchArea { clicked => { root.preguntando = false; } }
+            Rectangle {
+                width: min(420px, root.width - 60px); height: dl.preferred-height; y: (parent.height - self.height) / 2 + 14px * (1 - parent.v);
+                border-radius: 16px; background: Tema.panel; border-width: 1px; border-color: Tema.linea;
+                TouchArea { }
+                dl := VerticalLayout {
+                    width: 100%; padding: 20px; spacing: 8px;
+                    Text { text: root.pregunta; color: Tema.texto; font-size: 15px; font-weight: 600; wrap: word-wrap; }
+                    Text { text: root.pregunta-detalle; color: Tema.tenue; wrap: word-wrap; }
+                    HorizontalLayout {
+                        alignment: end; spacing: 8px; padding-top: 10px;
+                        Boton-dialogo { texto: "Cancelar"; pulsado => { root.preguntando = false; } }
+                        Boton-dialogo { texto: root.pregunta-si; peligro: true; pulsado => { root.preguntando = false; root.confirmado(); } }
+                    }
+                }
+            }
+        }
+
+        // El nombre del boton que esta bajo el raton
+        Rectangle {
+            property <string> pista: Pista.texto;
+            property <string> dicho;
+            property <length> px;
+            changed pista => { if (self.pista != "") { self.dicho = self.pista; self.px = Pista.x; self.y = Pista.y + 6px; } }
+            property <bool> ve: self.pista != "" && !root.tapa && !root.arrastrando;
+            property <float> v: self.ve ? 1 : 0;
+            animate v { duration: self.ve ? 130ms : 80ms; delay: self.ve ? 420ms : 0ms; easing: ease-out; }
+            visible: self.v > 0.01; opacity: self.v;
+            width: pt.preferred-width + 20px; height: 27px;
+            x: clamp(self.px - self.width / 2, 6px, root.width - self.width - 6px);
+            border-radius: 8px; background: Tema.texto;
+            pt := Text { text: parent.dicho; color: Tema.panel; font-size: 12px; vertical-alignment: center; horizontal-alignment: center; }
+        }
+
+        // Aviso breve que sube desde abajo.
+        Rectangle {
+            property <float> v: root.brindis-visible ? 1 : 0;
+            animate v { duration: 300ms; easing: spring(0.25); }
+            visible: self.v > 0.01;
+            x: (root.width - self.width) / 2; y: root.height - 84px + 36px * (1 - self.v);
+            width: min(root.width - 60px, bt.preferred-width + 36px + (root.brindis-boton != "" ? bb.preferred-width + 22px : 0px)); height: 38px;
+            border-radius: 12px; background: Tema.texto; opacity: clamp(self.v, 0, 1);
+            bt := Text { x: 18px; width: parent.width - 36px - (root.brindis-boton != "" ? bb.preferred-width + 22px : 0px); text: root.brindis; color: Tema.panel; vertical-alignment: center; overflow: elide; }
+            bb := Text {
+                visible: root.brindis-boton != ""; x: parent.width - self.width - 16px; text: root.brindis-boton; font-weight: 700;
+                color: Tema.oscuro ? #1f5fd0 : #8fbcff; vertical-alignment: center;
+            }
+            if root.brindis-boton != "" : TouchArea {
+                x: parent.width - bb.width - 28px; width: bb.width + 28px; mouse-cursor: pointer;
+                accessible-role: button; accessible-label: root.brindis-boton;
+                clicked => { root.brindis-visible = false; root.boton-brindis(); }
+            }
+        }
+    }
+}
