@@ -67,5 +67,4 @@ jobs:
       - uses: actions/download-artifact@v5
         with: { name: app, path: app }
       - shell: pwsh
-        env: { LAB: 1 }
         run: ./pruebas/windows.ps1 -Exe "$pwd\app\Explorador.exe"
