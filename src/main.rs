@@ -2034,7 +2034,10 @@ fn main() -> Result<(), slint::PlatformError> {
         std::thread::spawn(siempre::revisar);
     }
     #[cfg(windows)]
-    if !elegir::eligiendo() { acciones::vigilar_versiones(&app); }
+    if !elegir::eligiendo() {
+        acciones::vigilar_versiones(&app);
+        if !relevo && !actualizada { acciones::ofrecer_siempre(&app); }
+    }
     if relevo || actualizada {
         let d = app.as_weak();
         let t = if relevo { acciones::YA_SIEMPRE.to_owned() } else { format!("Actualizado: ya tienes la {}", env!("CARGO_PKG_VERSION")) };

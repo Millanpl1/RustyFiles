@@ -48,6 +48,7 @@ impl Encargo {
 }
 
 /// "*.jpg;*.jpeg" o "Fotos (*.jpg, *.jpeg)": las extensiones que pone. Con "*.*", ninguna.
+#[cfg(windows)]
 pub fn tipos_de(t: &str) -> Vec<String> {
     let mut v: Vec<String> = vec![];
     for p in t.split(|c: char| c.is_whitespace() || ";,()".contains(c)) {
@@ -76,6 +77,14 @@ pub fn poner(app: &App, e: Encargo) {
     }.into());
     app.set_elige(e.que as i32);
     con(|s| s.encargo = Some(Rc::new(e)));
+    al_elegir(app);
+}
+
+/// La otra app solo quiere uno.
+#[cfg(any(windows, test))]
+pub fn solo_uno(app: &App) {
+    let Some(t) = con(|s| s.encargo.as_ref().map(|e| { e.varios.set(false); e.titulo() })) else { return };
+    app.set_elige_titulo(t.into());
     al_elegir(app);
 }
 

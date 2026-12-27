@@ -68,7 +68,15 @@ jobs:
         with: { name: app, path: app }
       - shell: pwsh
         run: ./pruebas/windows.ps1 -Exe "$pwd\app\Explorador.exe"
-      - if: always()
-        shell: pwsh
-        continue-on-error: true
-        run: ./pruebas/laboratorio.ps1 -Exe "$pwd\app\Explorador.exe"
+  # Para averiguar como se porta Windows por dentro.
+  laboratorio:
+    strategy:
+      fail-fast: false
+      matrix:
+        parte: [guardar, carpeta]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - shell: pwsh
+        run: ./pruebas/laboratorio.ps1 -Parte ${{ matrix.parte }}

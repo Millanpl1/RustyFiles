@@ -32,6 +32,10 @@ const VERSION: u32 = WM_APP + 1;
 /// La ventana que elige (lp) para ese dialogo (wp). Con cero, que no la ponga delante.
 const ELIGE: u32 = WM_APP + 2;
 
+/// De la caja de escribir.
+const EM_SETSEL: u32 = 0xB1;
+const EM_REPLACESEL: u32 = 0xC2;
+
 fn w(t: &str) -> Vec<u16> { ancho(OsStr::new(t)) }
 
 fn clase(v: HWND) -> String {
@@ -70,6 +74,7 @@ pub struct Dialogo {
     boton: HWND,
     tipos: HWND,
     donde: HWND,
+    lista: HWND,
 }
 
 /// `None` si no es una de esas, o si todavia se esta haciendo.
@@ -79,18 +84,19 @@ fn reconocer(v: HWND) -> Option<Dialogo> {
         1
     }
     if clase(v) != "#32770" { return None; }
-    let (mut hijas, mut lista) = (Vec::<HWND>::new(), false);
+    let mut hijas = Vec::<HWND>::new();
     let nada = std::ptr::null_mut();
     unsafe {
         let boton = GetDlgItem(v, IDOK);
         if boton.is_null() || IsWindowVisible(v) == 0 { return None; }
         EnumChildWindows(v, Some(una), &raw mut hijas as LPARAM);
-        let mut d = Dialogo { v, que: Que::Abrir, caja: nada, boton, tipos: nada, donde: nada };
+        let mut d = Dialogo { v, que: Que::Abrir, caja: nada, boton, tipos: nada, donde: nada, lista: nada };
         let mut vale = 0;
         for h in hijas {
             let id = GetDlgCtrlID(h);
             match clase(h).as_str() {
-                "DUIViewWndClassName" | "SHELLDLL_DefView" => lista = true,
+                "SHELLDLL_DefView" => d.lista = h,
+                "DUIViewWndClassName" if d.lista.is_null() => d.lista = h,
                 "ComboBox" if id == 1136 => d.tipos = h,
                 "ToolbarWindow32" if clase(GetParent(h)) == "Breadcrumb Parent" => d.donde = h,
                 "Edit" if IsWindowVisible(h) != 0 => {
@@ -101,15 +107,19 @@ fn reconocer(v: HWND) -> Option<Dialogo> {
                 _ => {}
             }
         }
-        (lista && vale > 0).then_some(d)
+        (!d.lista.is_null() && vale > 0).then_some(d)
     }
 }
 
-/// Un programa abierto como administrador no deja que otro le escriba.
+/// Un programa abierto como administrador no deja que le escriba otro que no lo este.
 fn con_permiso(pid: u32) -> bool {
+    !elevado(pid) || elevado(unsafe { GetCurrentProcessId() })
+}
+
+fn elevado(pid: u32) -> bool {
     unsafe {
         let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if p.is_null() { return false; }
+        if p.is_null() { return true; }
         let mut t = std::ptr::null_mut();
         let (mut e, mut n) = (TOKEN_ELEVATION { TokenIsElevated: 1 }, 0);
         if OpenProcessToken(p, TOKEN_QUERY, &mut t) != 0 {
@@ -117,7 +127,7 @@ fn con_permiso(pid: u32) -> bool {
             CloseHandle(t);
         }
         CloseHandle(p);
-        e.TokenIsElevated == 0
+        e.TokenIsElevated != 0
     }
 }
 
@@ -170,6 +180,28 @@ fn tipos(d: &Dialogo) -> Vec<String> {
     let mut b = vec![0u16; n + 1];
     let n = mandar(d.tipos, CB_GETLBTEXT, i, b.as_mut_ptr() as isize).unwrap_or(0).min(n);
     tipos_de(&String::from_utf16_lossy(&b[..n]))
+}
+
+/// Si la lista de la ventana de Windows deja elegir varios a la vez. No lo dice de otra forma que a los lectores
+/// de pantalla.
+fn deja_varios(lista: isize) -> Option<bool> {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
+    use windows::Win32::UI::Accessibility::*;
+    let mirar = || unsafe {
+        let u: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
+        let c = u.CreatePropertyCondition(UIA_ClassNamePropertyId, &windows_core::BSTR::from("UIItemsView").into())?;
+        let l = u.ElementFromHandle(windows::Win32::Foundation::HWND(lista as *mut _))?.FindFirst(TreeScope_Descendants, &c)?;
+        l.GetCurrentPatternAs::<IUIAutomationSelectionPattern>(UIA_SelectionPatternId)?.CurrentCanSelectMultiple()
+    };
+    let ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+    let mut r: windows_core::Result<_> = mirar();
+    for _ in 0..6 {
+        if r.is_ok() { break; }
+        std::thread::sleep(Duration::from_millis(200));
+        r = mirar();
+    }
+    if ok { unsafe { CoUninitialize() }; }
+    r.ok().map(|b| b.as_bool())
 }
 
 // ---------- Esperar ----------
@@ -371,11 +403,22 @@ pub fn empezar(app: &App, d: Dialogo) {
     let yo = crate::ventana::hwnd();
     contar(&d, yo);
     al_frente(yo);
+    if d.que == Que::Abrir {
+        let (a, l) = (app.as_weak(), d.lista as isize);
+        let _ = std::thread::Builder::new().stack_size(256 * 1024).spawn(move || if deja_varios(l) == Some(false) { crate::en_ventana(&a, |app| crate::elegir::solo_uno(&app)); });
+    }
     let a = app.as_weak();
     // Si la otra app se arrepiente, o se cierra, aqui no queda nada que hacer.
     VIGILA.with(|t| t.start(TimerMode::Repeated, Duration::from_millis(250), move || {
         if unsafe { IsWindow(d.v) } == 0 && let Some(app) = a.upgrade() { let _ = app.hide(); }
     }));
+}
+
+/// Como si se escribiera a mano: con WM_SETTEXT, la de guardar se queda con el nombre que tenia.
+fn anotar(d: &Dialogo, t: &[u16]) {
+    if d.que == Que::Abrir { mandar(d.caja, WM_SETTEXT, 0, t.as_ptr() as isize); return; }
+    mandar(d.caja, EM_SETSEL, 0, -1);
+    mandar(d.caja, EM_REPLACESEL, 1, t.as_ptr() as isize);
 }
 
 fn boton(d: &Dialogo, id: i32) {
@@ -407,7 +450,7 @@ fn contestar(app: &App, d: Dialogo, para: &str, r: Respuesta) {
         quedar(HWND_TOPMOST, 0);
         SetForegroundWindow(d.v);
     }
-    mandar(d.caja, WM_SETTEXT, 0, t.as_ptr() as isize);
+    anotar(&d, &t);
     boton(&d, IDOK);
     let (a, desde, pregunto) = (app.as_weak(), Instant::now(), Cell::new(None::<Instant>));
     ENVIA.with(|t| t.start(TimerMode::Repeated, Duration::from_millis(30), move || {

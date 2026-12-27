@@ -1001,7 +1001,7 @@ dependencies = [
 
 [[package]]
 name = "explorador"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "i-slint-backend-testing",
  "image",

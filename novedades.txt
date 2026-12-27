@@ -1,2 +1,4 @@
-Las actualizaciones ya llegan solas
-Licencia y versión a la vista en la ayuda (F1)
+Cuando otra app pide un archivo, sale esta ventana y no la de Windows
+La papelera se abre aquí: restaurar, eliminar y vaciar
+Este equipo: todos los discos juntos
+En Descargas, lo más nuevo siempre arriba

@@ -13,6 +13,22 @@ public static class U {
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int a, bool r);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr p);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool si);
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, System.Text.StringBuilder b, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, System.Text.StringBuilder b, int n);
+  // Windows no deja que cualquiera se ponga delante: hay que parecer quien acaba de recibir una tecla.
+  public static bool Frente(IntPtr h) {
+    for (int i = 0; i < 5 && GetForegroundWindow() != h; i++) {
+      mouse_event(1, 0, 0, 0, IntPtr.Zero); SetForegroundWindow(h);
+      if (GetForegroundWindow() != h) { uint o = GetWindowThreadProcessId(GetForegroundWindow(), IntPtr.Zero), y = GetCurrentThreadId(); AttachThreadInput(y, o, true); BringWindowToTop(h); SetForegroundWindow(h); AttachThreadInput(y, o, false); }
+      System.Threading.Thread.Sleep(200);
+    }
+    return GetForegroundWindow() == h;
+  }
+  public static string Delante() { var h = GetForegroundWindow(); var a = new System.Text.StringBuilder(200); var b = new System.Text.StringBuilder(200); GetClassNameW(h, a, 200); GetWindowTextW(h, b, 200); return a + " «" + b + "»"; }
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref P p);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
@@ -29,7 +45,7 @@ function Espera([scriptblock]$si, [double]$seg = 15) { $f = (Get-Date).AddSecond
 function Ventana { Get-Process Explorador -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1 }
 function Titulo { $v = Ventana; if ($v) { $v.MainWindowTitle } else { '' } }
 function Cierra { Get-Process Explorador -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 700 }
-function Coloca { $h = (Ventana).MainWindowHandle; [void][U]::MoveWindow($h, 0, 0, 1000, 700, $true); [void][U]::SetForegroundWindow($h); Start-Sleep -Milliseconds 600 }
+function Coloca { $h = (Ventana).MainWindowHandle; [void][U]::MoveWindow($h, 0, 0, 1000, 700, $true); [void][U]::Frente($h); Start-Sleep -Milliseconds 600 }
 # Con $x negativo se cuenta desde la derecha.
 function Clic([int]$x, [int]$y) {
   if ($x -lt 0) { $r = New-Object U+R; [void][U]::GetClientRect((Ventana).MainWindowHandle, [ref]$r); $x += $r.D }
@@ -47,10 +63,13 @@ New-Item -ItemType Directory -Force $c, (Join-Path $t 'Otra') | Out-Null
 $orden = 'HKCU:\Software\Classes\Folder\shell\open\command'
 $instalada = Join-Path $env:LOCALAPPDATA 'Programs\Explorador\Explorador.exe'
 
+# Lo que trae abierto la maquina, que se queda con el teclado.
+Get-Process SystemPropertiesPerformance, UserOOBEBroker, CloudExperienceHostBroker, WWAHost -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
 Intenta 'abrir' {
   Start-Process $Exe "`"$c`""
   Di (Espera { (Titulo) -like 'Caja ñ*' }) "abre una carpeta: «$(Titulo)»"
-  Coloca; Di ([U]::GetForegroundWindow() -eq (Ventana).MainWindowHandle) 'esta delante'
+  Coloca; Di ([U]::GetForegroundWindow() -eq (Ventana).MainWindowHandle) "esta delante: $([U]::Delante())"
   Start-Sleep 6; $a = (Ventana).TotalProcessorTime.TotalMilliseconds; Start-Sleep 8; $v = Ventana
   $u = ($v.TotalProcessorTime.TotalMilliseconds - $a) / 80
   Di ($u -lt 3) ("en reposo gasta {0:N1} % de un nucleo y {1:N0} MB propios" -f $u, ($v.PrivateMemorySize64 / 1MB))
@@ -110,7 +129,7 @@ function Pide([string]$nombre, [string]$crea, [string]$teclas, [string]$titulo, 
   $m = [Diagnostics.Stopwatch]::StartNew(); $p = Start-Process pwsh "-STA -NoProfile -File `"$guion`"" -PassThru
   $ok = Espera { (Titulo) -like $titulo } 20; Di $ok "${nombre}: sale la nuestra, «$(Titulo)», en $($m.ElapsedMilliseconds) ms"
   if ($ok) {
-    Start-Sleep 2; Di ([U]::GetForegroundWindow() -eq (Ventana).MainWindowHandle) "${nombre}: esta delante"
+    Start-Sleep 2; Di ([U]::GetForegroundWindow() -eq (Ventana).MainWindowHandle) "${nombre}: esta delante: $([U]::Delante())"
     $teclas -split ' ' | ForEach-Object { Teclas $_ }
     [void](Espera { Test-Path $sale } 8)
   }
@@ -134,7 +153,7 @@ Intenta 'navegador' {
   $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
   Start-Process $edge "--no-first-run --no-default-browser-check --user-data-dir=`"$t\edge`" --new-window `"file:///$($w -replace '\\', '/')`""
   $e = { Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1 }
-  [void](Espera { (& $e).MainWindowTitle -like 'espera*' } 30); Start-Sleep 2; [void][U]::SetForegroundWindow((& $e).MainWindowHandle); Start-Sleep 1
+  [void](Espera { (& $e).MainWindowTitle -like 'espera*' } 30); Start-Sleep 2; [void][U]::Frente((& $e).MainWindowHandle); Start-Sleep 1
   Teclas ' '
   $ok = Espera { (Titulo) -like 'Elige*' } 15; Di $ok "un navegador pide un archivo y sale la nuestra: «$(Titulo)» («$((& $e).MainWindowTitle)»)"
   if ($ok) { Start-Sleep 2; Teclas '^l'; Set-Clipboard $c; Teclas '^v'; Teclas '{ENTER}'; Start-Sleep 2; Teclas '{HOME}'; Teclas '{ENTER}' }

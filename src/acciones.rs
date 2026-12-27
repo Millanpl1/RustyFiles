@@ -32,6 +32,9 @@ enum Boton {
     Deshacer,
     /// Lo elegido en la papelera, a su sitio.
     Restaurar,
+    /// Usar siempre esta app.
+    #[cfg(windows)]
+    Siempre,
 }
 
 /// Lo que se hara si se dice que si.
@@ -189,7 +192,7 @@ pub fn avisar(app: &App, t: &str) {
 
 fn avisar_con(app: &App, t: &str, b: Option<Boton>) {
     con(|s| s.acciones.boton = b);
-    app.set_brindis_boton(match b { Some(Boton::Deshacer) => "Deshacer", Some(Boton::Restaurar) => "Restaurar", None => "" }.into());
+    app.set_brindis_boton(match b { Some(Boton::Deshacer) => "Deshacer", Some(Boton::Restaurar) => "Restaurar", #[cfg(windows)] Some(Boton::Siempre) => "Usar siempre", None => "" }.into());
     app.invoke_avisar(t.into());
 }
 
@@ -1420,6 +1423,8 @@ pub fn conectar(app: &App) {
     });
     al!(app, on_boton_brindis, |app, ()| match con(|s| s.acciones.boton.take()) {
         Some(Boton::Deshacer) => volver(app, false),
+        #[cfg(windows)]
+        Some(Boton::Siempre) => siempre(app),
         Some(Boton::Restaurar) => if app.get_papelera() { devolver(app, elegidas()) },
         None => {}
     });
@@ -1467,6 +1472,19 @@ pub fn escuchar(app: &App) {
         };
         // Cuando la app termine lo que este haciendo.
         en_ventana(&d, move |app| crate::abrir_de_fuera(&app, ruta, &elegir));
+    });
+}
+
+/// Las primeras veces, por si no se ha visto en el menu.
+#[cfg(windows)]
+pub fn ofrecer_siempre(app: &App) {
+    use crate::siempre::{NUESTRA, activo, escribir, leer};
+    let veces = leer(NUESTRA, "ofrecido").and_then(|t| t.parse::<u32>().ok()).unwrap_or(0);
+    if veces >= 3 || activo() { return; }
+    let d = app.as_weak();
+    Timer::single_shot(Duration::from_millis(1500), move || if let Some(app) = d.upgrade() && app.get_brindis_boton().is_empty() {
+        let _ = escribir(NUESTRA, "ofrecido", &(veces + 1).to_string());
+        avisar_con(&app, "¿Abrir siempre las carpetas con esta app?", Some(Boton::Siempre));
     });
 }
 

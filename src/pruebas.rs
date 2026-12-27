@@ -1746,8 +1746,11 @@ async fn para_otra(app: &App, t: &Temporal) {
     assert_eq!((nombres(app).len(), app.get_aviso().as_str()), (0, "Aquí no hay nada que sirva"));
     a(app, &d).await;
 
-    // Si solo cabe uno, vale el ultimo que se toco.
-    pedir(Que::Abrir, "", &[], false);
+    // Si solo cabe uno, vale el ultimo que se toco. Se sabe un instante despues de abrirse.
+    pedir(Que::Abrir, "", &[], true);
+    assert_eq!((app.get_elige_titulo().as_str(), app.get_elige_cual().as_str()), ("Elige archivos para Brave", "Elige uno o varios archivos"));
+    elegir::solo_uno(app);
+    assert_eq!((app.get_elige_titulo().as_str(), app.get_elige_cual().as_str()), ("Elige un archivo para Brave", "Elige un archivo"));
     app.invoke_recargar();
     quieta(app).await;
     pon(&["a.png", "c.txt"]);

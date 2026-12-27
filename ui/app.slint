@@ -116,7 +116,7 @@ component Pestana inherits Rectangle {
     }
     HorizontalLayout {
         padding-left: 12px; padding-right: 5px; spacing: 7px;
-        if root.width > 96px : VerticalLayout { alignment: center; width: 16px; Icono { width: 16px; height: 16px; n: root.nombre == "Papelera" ? Iconos.papelera : root.nombre == "Este equipo" ? Iconos.equipo : Iconos.clases; tinte: Tema.acento; opacity: root.actual ? 1 : 0.55; animate opacity { duration: 200ms; } } }
+        if root.width > 96px : VerticalLayout { alignment: center; width: 16px; Icono { width: 16px; height: 16px; n: root.nombre == "Papelera" ? Iconos.papelera : root.nombre == "Este equipo" ? Iconos.equipo : Iconos.clases; tinte: self.n == Iconos.clases ? transparent : Tema.acento; opacity: root.actual ? 1 : 0.55; animate opacity { duration: 200ms; } } }
         Text {
             text: root.nombre; vertical-alignment: center; overflow: elide; horizontal-stretch: 1;
             color: root.actual ? Tema.texto : Tema.tenue;
@@ -618,7 +618,7 @@ export component App inherits Window {
         reloj-brindis.restart(); reloj-brindis.running = true;
     }
     public function callar() { reloj-brindis.running = false; root.brindis-visible = false; }
-    reloj-brindis := Timer { interval: root.brindis-boton == "" ? 3.6s : 6s; running: false; triggered => { self.running = false; root.brindis-visible = false; } }
+    reloj-brindis := Timer { interval: root.brindis-boton == "" ? 3.6s : root.brindis-boton == "Usar siempre" ? 15s : 6s; running: false; triggered => { self.running = false; root.brindis-visible = false; } }
 
     // Pregunta antes de algo que no tiene vuelta atras.
     in property <string> pregunta;
